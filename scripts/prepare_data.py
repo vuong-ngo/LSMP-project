@@ -17,11 +17,11 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 if str(BASE_DIR / "src") not in sys.path:
     sys.path.insert(0, str(BASE_DIR / "src"))
 
-from lsmp_ai.common.constants import FEATURE_COLUMNS, LABEL_NORMAL, LABEL_ANOMALY
-from lsmp_ai.common.logger import setup_logger
-from lsmp_ai.data_preparation.cicids2017 import CICIDS2017Preparer
-from lsmp_ai.data_preparation.loghub import LoghubPreparer
-from lsmp_ai.data_preparation.unified import UnifiedDatasetPreparer
+from lsmp.common.constants import FEATURE_COLUMNS, LABEL_NORMAL, LABEL_ANOMALY
+from lsmp.common.logger import setup_logger
+from lsmp.data_preparation.cicids2017 import CICIDS2017Preparer
+from lsmp.data_preparation.loghub import LoghubPreparer
+from lsmp.data_preparation.unified import UnifiedDatasetPreparer
 
 logger = setup_logger(__name__)
 

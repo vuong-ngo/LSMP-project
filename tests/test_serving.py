@@ -4,10 +4,10 @@ import pandas as pd
 import numpy as np
 from unittest.mock import MagicMock, patch
 
-from lsmp_ai.serving.inference_service import InferenceService
-from lsmp_ai.serving.scheduler import InferenceScheduler
-from lsmp_ai.common.constants import FEATURE_COLUMNS
-from lsmp_ai.models.cascade_model import CascadeModel
+from lsmp.serving.inference_service import InferenceService
+from lsmp.serving.scheduler import InferenceScheduler
+from lsmp.common.constants import FEATURE_COLUMNS
+from lsmp.models.cascade_model import CascadeModel
 
 
 @pytest.fixture
@@ -115,7 +115,7 @@ def test_inference_scheduler_start_stop():
 def test_fastapi_writer_service_endpoints():
     try:
         from fastapi.testclient import TestClient
-        from lsmp_ai.serving.lsmp_writer_service import app
+        from lsmp.serving.lsmp_writer_service import app
     except ImportError:
         pytest.skip("fastapi or httpx is not installed in the environment.")
     
@@ -132,7 +132,7 @@ def test_fastapi_writer_service_endpoints():
         "start_time": "2026-07-23T10:00:00",
         "end_time": "2026-07-23T10:05:00"
     }
-    with patch("lsmp_ai.serving.lsmp_writer_service.run_serve_pipeline"):
+    with patch("lsmp.serving.lsmp_writer_service.run_serve_pipeline"):
         process_resp = client.post("/process", json=payload)
         assert process_resp.status_code == 200
         assert process_resp.json()["status"] == "queued"

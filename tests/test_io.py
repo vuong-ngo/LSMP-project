@@ -3,8 +3,8 @@ from datetime import datetime
 import pandas as pd
 import pytest
 
-from lsmp_ai.io.data_loader import DataLoader
-from lsmp_ai.io.db_client import DatabaseClient
+from lsmp.io.data_loader import DataLoader
+from lsmp.io.db_client import DatabaseClient
 
 
 def test_data_loader_csv(tmp_path):

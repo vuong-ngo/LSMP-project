@@ -45,7 +45,7 @@
 
 ## 🧠 AI Engine & Two-Stage Cascade Model
 
-The LSMP AI core ([`src/lsmp_ai`](file:///home/ngoducvuong/Documents/Projects/up/LSMP-Project/src/lsmp_ai)) extracts 14 dynamic security features grouped into 3 analytical domains (Auth, HTTP, and Context):
+The LSMP AI core ([`src/lsmp`](file:///home/ngoducvuong/Documents/Projects/up/LSMP-Project/src/lsmp)) extracts 14 dynamic security features grouped into 3 analytical domains (Auth, HTTP, and Context):
 
 | Analytical Domain | Feature Name | Description |
 | :--- | :--- | :--- |
@@ -133,7 +133,7 @@ LSMP-Project/
 ├── reports/                 # Evaluation reports & benchmark CSV outputs
 ├── scripts/                 # Multi-source dataset preparation (prepare_data.py)
 ├── src/
-│   └── lsmp_ai/             # Core LSMP AI Detection Engine Package
+│   └── lsmp/             # Core LSMP AI Detection Engine Package
 │       ├── cli.py           # Global Typer CLI entrypoint (`lsmp`)
 │       ├── common/          # Utilities, config loaders, loggers, and constants
 │       ├── evaluation/      # Model benchmarks, metrics, and ablation logic

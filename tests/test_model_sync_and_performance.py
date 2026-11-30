@@ -4,10 +4,10 @@ import inspect
 import pytest
 import numpy as np
 import pandas as pd
-from lsmp_ai.models.base_model import BaseModel
-from lsmp_ai.models.isolation_forest_model import IsolationForestModel
-from lsmp_ai.models.ocsvm_model import OCSVMModel
-from lsmp_ai.models.cascade_model import CascadeModel
+from lsmp.models.base_model import BaseModel
+from lsmp.models.isolation_forest_model import IsolationForestModel
+from lsmp.models.ocsvm_model import OCSVMModel
+from lsmp.models.cascade_model import CascadeModel
 
 
 # =====================================================================

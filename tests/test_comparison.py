@@ -3,8 +3,8 @@ import numpy as np
 import pandas as pd
 from pathlib import Path
 
-from lsmp_ai.evaluation.comparison import ModelComparator, run_iforest_ocsvm_comparison
-from lsmp_ai.common.constants import FEATURE_COLUMNS
+from lsmp.evaluation.comparison import ModelComparator, run_iforest_ocsvm_comparison
+from lsmp.common.constants import FEATURE_COLUMNS
 
 
 def test_model_comparator_with_sample_df(sample_feature_df):

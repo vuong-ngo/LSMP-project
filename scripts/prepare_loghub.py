@@ -13,7 +13,7 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 if str(BASE_DIR / "src") not in sys.path:
     sys.path.insert(0, str(BASE_DIR / "src"))
 
-from lsmp_ai.data_preparation.loghub import LoghubPreparer
+from lsmp.data_preparation.loghub import LoghubPreparer
 
 
 def main():

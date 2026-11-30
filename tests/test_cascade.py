@@ -1,8 +1,8 @@
 import numpy as np
 
-from lsmp_ai.models.cascade_model import CascadeModel
-from lsmp_ai.models.isolation_forest_model import IForestModel
-from lsmp_ai.models.ocsvm_model import OCSVMModel
+from lsmp.models.cascade_model import CascadeModel
+from lsmp.models.isolation_forest_model import IForestModel
+from lsmp.models.ocsvm_model import OCSVMModel
 
 
 def test_cascade_threshold_effect():

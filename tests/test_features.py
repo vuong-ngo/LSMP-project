@@ -9,21 +9,21 @@ import numpy as np
 import pandas as pd
 from datetime import datetime
 
-from lsmp_ai.common.constants import FEATURE_COLUMNS
-from lsmp_ai.feature_engineering.auth_features import (
+from lsmp.common.constants import FEATURE_COLUMNS
+from lsmp.feature_engineering.auth_features import (
     calculate_login_fail_count, calculate_unique_failed_ip_count,
     calculate_fail_success_ratio, calculate_ip_entropy
 )
-from lsmp_ai.feature_engineering.web_features import (
+from lsmp.feature_engineering.web_features import (
     calculate_request_rate, calculate_status_4xx_rate,
     calculate_url_frequency, calculate_user_agent_entropy,
     calculate_method_distribution
 )
-from lsmp_ai.feature_engineering.behavior_features import (
+from lsmp.feature_engineering.behavior_features import (
     calculate_time_window_count, calculate_burst_rate,
     calculate_ip_switch_frequency
 )
-from lsmp_ai.feature_engineering.feature_pipeline import (
+from lsmp.feature_engineering.feature_pipeline import (
     extract_features_from_logs, FeaturePipeline
 )
 

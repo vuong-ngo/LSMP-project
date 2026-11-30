@@ -2,10 +2,10 @@ import os
 import pytest
 import numpy as np
 import pandas as pd
-from lsmp_ai.models.isolation_forest_model import IsolationForestModel, IForestModel
-from lsmp_ai.models.ocsvm_model import OCSVMModel
-from lsmp_ai.models.cascade_model import CascadeModel
-from lsmp_ai.feature_engineering.feature_pipeline import FeaturePipeline
+from lsmp.models.isolation_forest_model import IsolationForestModel, IForestModel
+from lsmp.models.ocsvm_model import OCSVMModel
+from lsmp.models.cascade_model import CascadeModel
+from lsmp.feature_engineering.feature_pipeline import FeaturePipeline
 
 
 def test_isolation_forest_model_lifecycle(sample_features, tmp_path):

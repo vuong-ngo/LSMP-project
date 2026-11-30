@@ -6,7 +6,7 @@ import numpy as np
 prepare_cicids2017 = pytest.importorskip("scripts.prepare_cicids2017")
 find_raw_data_dir = prepare_cicids2017.find_raw_data_dir
 map_cicids_to_lsmp_features = prepare_cicids2017.map_cicids_to_lsmp_features
-from lsmp_ai.common.constants import FEATURE_COLUMNS
+from lsmp.common.constants import FEATURE_COLUMNS
 
 
 def test_find_raw_data_dir():

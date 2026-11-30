@@ -1,0 +1,364 @@
+# ============================================================================
+# file: src/lsmp/cli.py
+# Description: Minimal, zero-dependency CLI interface using Python's built-in argparse.
+#              Provides commands for training, serving, health inspection,
+#              evaluation benchmarks, and database sync.
+# ============================================================================
+
+import os
+import sys
+import json
+import time
+import threading
+import argparse
+from pathlib import Path
+
+BASE_DIR = Path(__file__).resolve().parent.parent.parent
+if str(BASE_DIR / "src") not in sys.path:
+    sys.path.insert(0, str(BASE_DIR / "src"))
+if str(BASE_DIR) not in sys.path:
+    sys.path.insert(0, str(BASE_DIR))
+
+from lsmp.version import __version__
+
+
+class _CliProgress:
+    """Lightweight, zero-dependency CLI progress bar/spinner for slow startup & commands."""
+
+    _FRAMES = ("⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏")
+
+    def __init__(self, message: str = "Processing...", width: int = 20):
+        self.message = message
+        self.width = width
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+        self._start = 0.0
+        self._is_tty = sys.stderr.isatty()
+
+    def __enter__(self):
+        self._start = time.perf_counter()
+        if self._is_tty:
+            self._thread = threading.Thread(target=self._animate, daemon=True)
+            self._thread.start()
+        else:
+            sys.stderr.write(f"[LSMP] {self.message}\n")
+            sys.stderr.flush()
+        return self
+
+    def _animate(self):
+        tick = 0
+        bar_len = 4
+        while not self._stop.is_set():
+            elapsed = time.perf_counter() - self._start
+            pos = tick % max(self.width - bar_len + 1, 1)
+            bar = "░" * pos + "█" * bar_len + "░" * max(self.width - pos - bar_len, 0)
+            frame = self._FRAMES[tick % len(self._FRAMES)]
+            sys.stderr.write(f"\r{frame} [{bar}] {self.message} ({elapsed:.1f}s)")
+            sys.stderr.flush()
+            tick += 1
+            self._stop.wait(0.1)
+
+    def __exit__(self, exc_type, exc_val, exc_tb):
+        self._stop.set()
+        if self._thread is not None:
+            self._thread.join(timeout=0.5)
+        elapsed = time.perf_counter() - self._start
+        if self._is_tty:
+            bar = "█" * self.width
+            if exc_type is None:
+                sys.stderr.write(f"\r\033[K✔ [{bar}] {self.message} ({elapsed:.1f}s)\n")
+            else:
+                sys.stderr.write(f"\r\033[K✘ [{bar}] {self.message} failed ({elapsed:.1f}s)\n")
+            sys.stderr.flush()
+
+
+def _get_logger():
+    from lsmp.common.logger import setup_logger
+    return setup_logger(__name__)
+
+
+def train_cmd(args):
+    """Train 2-Stage Cascade AI Model (iForest + OCSVM) on pure benign baseline data"""
+    try:
+        with _CliProgress("Loading LSMP training engine"):
+            from lsmp.scripts.train import run_training
+        run_training(
+            dataset_path=args.dataset,
+            model_version=args.model_version,
+            test_size=args.test_size,
+            do_grid_search=args.grid_search,
+        )
+    except Exception as e:
+        _get_logger().error(f"Model training failed: {e}")
+        print(f"❌ [ERROR] Model training failed: {e}")
+        sys.exit(1)
+
+
+def status_cmd(args):
+    """Inspect active program operational status, active model parameters, thresholds & DB connectivity"""
+    try:
+        with _CliProgress("Loading LSMP status inspector"):
+            from lsmp.scripts.status import show_program_status
+        show_program_status()
+    except Exception as e:
+        _get_logger().error(f"Status check failed: {e}")
+        print(f"❌ [ERROR] Status check failed: {e}")
+        sys.exit(1)
+
+
+def healthcheck_cmd(args):
+    """Audit active model inference throughput, latency, and host hardware resources"""
+    try:
+        with _CliProgress("Loading LSMP healthcheck"):
+            from lsmp.scripts.healthcheck_services import main as run_healthcheck
+        run_healthcheck()
+    except Exception as e:
+        _get_logger().error(f"Healthcheck failed: {e}")
+        print(f"❌ [ERROR] Healthcheck failed: {e}")
+        sys.exit(1)
+
+
+def serve_cmd(args):
+    """Start, stop or inspect real-time AI serving daemon"""
+    action = args.action.lower().strip()
+    if action == "start":
+        with _CliProgress("Starting LSMP serving daemon"):
+            from lsmp.scripts.serve import start_serving_daemon
+        start_serving_daemon(interval=args.interval, lookback_minutes=args.lookback)
+    elif action == "stop":
+        with _CliProgress("Stopping LSMP serving daemon"):
+            from lsmp.scripts.serve import stop_serving_daemon
+        stop_serving_daemon()
+    elif action in ["status", "check"]:
+        pid_file = BASE_DIR / "logs" / "service.pid"
+        if pid_file.exists():
+            try:
+                pid = pid_file.read_text().strip()
+                import psutil
+                if psutil.pid_exists(int(pid)):
+                    print(f"✅ LSMP Real-time Serving Daemon is RUNNING (PID: {pid})")
+                else:
+                    print("🛑 LSMP Real-time Serving Daemon is STOPPED (Stale PID file)")
+            except Exception:
+                print("🛑 LSMP Real-time Serving Daemon is STOPPED")
+        else:
+            print("🛑 LSMP Real-time Serving Daemon is STOPPED")
+    else:
+        print(f"❌ Unknown serve action '{action}'. Use 'start', 'stop', or 'status'.")
+        sys.exit(1)
+
+
+def evaluate_cmd(args):
+    """Execute model ablation study comparison and export reports"""
+    try:
+        with _CliProgress("Loading LSMP evaluation benchmark"):
+            from lsmp.scripts.evaluate import run_evaluation
+        include_rule = None
+        if args.rule:
+            include_rule = True
+        elif args.no_rule:
+            include_rule = False
+
+        run_evaluation(
+            db_url=args.db_url,
+            dataset_path=args.dataset,
+            output_csv_path=args.output,
+            benchmark_runs=args.runs,
+            require_db=False,
+            criterion=args.criterion,
+            max_fpr=args.max_fpr,
+            include_rule_only=include_rule,
+            include_full_ablation=getattr(args, "full_ablation", False),
+        )
+    except SystemExit:
+        raise
+    except Exception as e:
+        _get_logger().error(f"Evaluation benchmark failed: {e}")
+        print(f"❌ [ERROR] Model evaluation failed: {e}")
+        sys.exit(1)
+
+
+def export_db_cmd(args):
+    """Export and sync all registered model versions, hyperparameters & metrics to Database"""
+    try:
+        with _CliProgress("Loading LSMP database exporter"):
+            from lsmp.scripts.export_db import export_models_to_db
+        success = export_models_to_db(db_url=args.db_url)
+        if not success:
+            sys.exit(1)
+    except SystemExit:
+        raise
+    except Exception as e:
+        _get_logger().error(f"Database export failed: {e}")
+        print(f"❌ [ERROR] Database export failed: {e}")
+        sys.exit(1)
+
+
+def models_cmd(args):
+    """Inspect all registered AI model catalog versions in models_store/catalog.json"""
+    models_dir = BASE_DIR / "models_store"
+    catalog_path = models_dir / "catalog.json"
+
+    if not catalog_path.exists():
+        print(f"⚠️ No registered model catalog found at {catalog_path}.")
+        return
+
+    try:
+        with open(catalog_path, "r") as f:
+            catalog = json.load(f)
+
+        latest_version = catalog.get("latest_version", "")
+        print("=" * 80)
+        print("📋 REGISTERED AI MODEL CATALOG INSPECTOR")
+        print("=" * 80)
+        print(f"{'Version':<22} | {'Registered At':<20} | {'Accuracy':<9} | {'Precision':<9} | {'Recall':<9} | {'F1-Score':<9}")
+        print("-" * 88)
+
+        for version, info in catalog.items():
+            if version == "latest_version":
+                continue
+
+            metrics = info.get("metrics", {})
+            reg_at = info.get("registered_at", "N/A")[:19]
+            is_active = " (ACTIVE)" if version == latest_version else ""
+
+            print(
+                f"{version + is_active:<22} | "
+                f"{reg_at:<20} | "
+                f"{metrics.get('accuracy', 0.0)*100:>8.2f}% | "
+                f"{metrics.get('precision', 0.0)*100:>8.2f}% | "
+                f"{metrics.get('recall', 0.0)*100:>8.2f}% | "
+                f"{metrics.get('f1_score', 0.0)*100:>8.2f}%"
+            )
+
+        print("-" * 88)
+    except Exception as e:
+        print(f"❌ Error reading catalog: {e}")
+
+
+def threat_summary_cmd(args):
+    """Display Device Risk Index (DRI) Threat Summary Report across monitored hosts"""
+    print("=" * 80)
+    print("🛡️ LSMP DEVICE RISK INDEX (DRI) THREAT SUMMARY REPORT")
+    print("=" * 80)
+    db_url = os.getenv("DATABASE_URL")
+    if not db_url:
+        print("⚠️ DATABASE_URL is not set. Showing fallback cached summary report.")
+
+    try:
+        from lsmp.io.db_client import DBClient
+        client = DBClient()
+        df_risk = client.fetch_latest_risk_scores(limit=100)
+
+        if not df_risk.empty:
+            print(f"{'Source IP':<18} | {'Risk Score':<10} | {'Class':<10} | {'Timestamp':<25}")
+            print("-" * 70)
+            for _, row in df_risk.iterrows():
+                print(
+                    f"{str(row.get('src_ip', 'N/A')):<18} | "
+                    f"{float(row.get('score', 0.0)):>9.2f} | "
+                    f"{str(row.get('risk_class', 'Low')):<10} | "
+                    f"{str(row.get('timestamp', '')):<25}"
+                )
+            print("-" * 70)
+        else:
+            print("ℹ️ No active risk score records stored in database yet.")
+    except Exception as err:
+        print(f"ℹ️ Could not query live database: {err}")
+    print("=" * 80)
+
+
+def version_cmd(args):
+    """Display LSMP AI Engine Version, Architecture Specs, and Platform Metadata"""
+    from lsmp.common.config_loader import config
+    feat_ver = getattr(config, "feature_version", "v2") if config else "v2"
+    print("=" * 65)
+    print("LSMP AI Engine — Security Platform for SMEs")
+    print(f"• Engine Version:     {__version__}")
+    print("• Architecture:       2-Stage Cascade (Isolation Forest + OCSVM)")
+    print(f"• Feature Version:    {feat_ver}")
+    print("• Feature Vector:     14 LSMP Network Security Features")
+    print("• Authors:            Ngo Duc Vuong & Phan Ngoc My")
+    print("• License:            MIT License")
+    print("=" * 65)
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="lsmp",
+        description="LSMP AI Engine CLI — Minimal Security Anomaly Detection Engine for SMEs",
+    )
+    subparsers = parser.add_subparsers(dest="command", help="Available subcommands")
+
+    # train
+    p_train = subparsers.add_parser("train", help="Train 2-Stage Cascade AI Model (iForest + OCSVM)")
+    p_train.add_argument("--dataset", "-f", default=None, help="Path to pre-split dataset directory (e.g. data/train_test_split) or standalone CSV")
+    p_train.add_argument("--model-version", "-v", default="cascade-v1.0", help="Model version identifier")
+    p_train.add_argument("--test-size", "-s", type=float, default=0.3, help="Test dataset split ratio")
+    p_train.add_argument("--grid-search", "-g", action="store_true", help="Execute hyperparameter Grid Search")
+    p_train.set_defaults(func=train_cmd)
+
+    # status
+    p_status = subparsers.add_parser("status", help="Inspect program status, thresholds & DB connectivity")
+    p_status.set_defaults(func=status_cmd)
+
+    # healthcheck
+    p_health = subparsers.add_parser("healthcheck", help="Audit model inference throughput, latency & host hardware")
+    p_health.set_defaults(func=healthcheck_cmd)
+
+    # serve
+    p_serve = subparsers.add_parser("serve", help="Start, stop or inspect real-time AI serving daemon")
+    p_serve.add_argument("action", nargs="?", default="status", choices=["start", "stop", "status", "check"], help="Action: start, stop, or status")
+    p_serve.add_argument("--interval", "-i", type=int, default=10, help="Log polling interval in seconds")
+    p_serve.add_argument("--lookback", "-l", type=int, default=60, help="Log lookback window in minutes")
+    p_serve.set_defaults(func=serve_cmd)
+
+    # evaluate
+    p_eval = subparsers.add_parser("evaluate", help="Execute model ablation study comparison and export reports")
+    p_eval.add_argument("--dataset", "-f", default=None, help="Path to pre-split evaluation directory or standalone CSV")
+    p_eval.add_argument("--output", "-o", default=None, help="Path for saving CSV report")
+    p_eval.add_argument("--runs", "-r", type=int, default=5, help="Number of benchmark iterations")
+    p_eval.add_argument("--db-url", "-d", default=None, help="Database connection URL")
+    p_eval.add_argument("--criterion", "-c", default="fpr_budget", choices=["f2", "fpr_budget"], help="Threshold criterion")
+    p_eval.add_argument("--max-fpr", type=float, default=0.02, help="Max FPR budget when criterion='fpr_budget'")
+    rule_group = p_eval.add_mutually_exclusive_group()
+    rule_group.add_argument("--rule", dest="rule", action="store_true", help="Include static rule-based baseline")
+    rule_group.add_argument("--no-rule", dest="no_rule", action="store_true", help="Exclude static rule-based baseline")
+    p_eval.add_argument("--full-ablation", "-a", action="store_true", help="Execute feature group ablation, sensitivity, and gate sweep")
+    p_eval.set_defaults(func=evaluate_cmd)
+
+    # export-db
+    p_export = subparsers.add_parser("export-db", help="Export and sync model catalog & metrics to Database")
+    p_export.add_argument("--db-url", "-d", default=None, help="Database connection URL")
+    p_export.set_defaults(func=export_db_cmd)
+
+    # models
+    p_models = subparsers.add_parser("models", help="Inspect registered model versions in catalog")
+    p_models.set_defaults(func=models_cmd)
+
+    # threat-summary
+    p_threat = subparsers.add_parser("threat-summary", help="Display Device Risk Index Threat Summary Report")
+    p_threat.set_defaults(func=threat_summary_cmd)
+
+    # version
+    p_version = subparsers.add_parser("version", help="Display LSMP AI Engine version and specs")
+    p_version.set_defaults(func=version_cmd)
+
+    return parser
+
+
+def app():
+    parser = build_parser()
+    if len(sys.argv) == 1:
+        parser.print_help(sys.stderr)
+        sys.exit(1)
+    args = parser.parse_args()
+    if hasattr(args, "func"):
+        args.func(args)
+    else:
+        parser.print_help(sys.stderr)
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    app()

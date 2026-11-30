@@ -7,7 +7,7 @@
 level: "INFO"
 
 # File config
-file: "logs/lsmp_ai.log"
+file: "logs/lsmp.log"
 
 # Rotate log when it reaches this size (in bytes)
 max_bytes: 10485760

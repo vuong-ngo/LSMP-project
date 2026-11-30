@@ -11,7 +11,7 @@ try:
     from scripts.test_real_db_import import prepare_test_dataset, run_database_import_test
 except ModuleNotFoundError:
     pytest.skip("scripts.test_real_db_import module not found", allow_module_level=True)
-from lsmp_ai.io.db_client import DBClient
+from lsmp.io.db_client import DBClient
 
 
 def test_prepare_test_dataset():

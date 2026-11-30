@@ -7,7 +7,7 @@ import pytest
 import numpy as np
 import pandas as pd
 
-from lsmp_ai.risk_scoring import (
+from lsmp.risk_scoring import (
     calculate_risk_score,
     compute_risk_scores_for_df,
     classify_risk_score,

@@ -9,7 +9,7 @@ import pytest
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
-from lsmp_ai.scripts.export_db import export_models_to_db
+from lsmp.scripts.export_db import export_models_to_db
 
 
 def test_export_models_to_db_without_db_url(monkeypatch):
@@ -38,7 +38,7 @@ def test_export_models_to_db_mocked(tmp_path, monkeypatch):
         }
     }
 
-    with patch("lsmp_ai.scripts.export_db.DBClient") as MockDBClient:
+    with patch("lsmp.scripts.export_db.DBClient") as MockDBClient:
         mock_instance = MagicMock()
         mock_instance.db_url = "postgresql://postgres:postgres@localhost:5432/test_db"
         MockDBClient.return_value = mock_instance

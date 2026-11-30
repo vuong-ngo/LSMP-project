@@ -1,7 +1,7 @@
 import numpy as np
 
-from lsmp_ai.evaluation.ablation import run_ablation_study
-from lsmp_ai.evaluation.metrics import compute_classification_metrics
+from lsmp.evaluation.ablation import run_ablation_study
+from lsmp.evaluation.metrics import compute_classification_metrics
 
 
 def test_classification_metrics():
@@ -19,7 +19,7 @@ def test_classification_metrics():
 
 
 def test_ablation_study(sample_feature_df):
-    from lsmp_ai.common.constants import FEATURE_COLUMNS
+    from lsmp.common.constants import FEATURE_COLUMNS
 
     df = sample_feature_df
     X = df[FEATURE_COLUMNS].values
