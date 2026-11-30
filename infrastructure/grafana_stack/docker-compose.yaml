@@ -109,6 +109,22 @@ services:
       start_period: 10s
     networks:
       - loki
+  
+  # ====== Init Buckets (Auto-create S3 buckets for Loki on startup) ======
+  init-buckets:
+    image: chrislusf/seaweedfs:${SEAWEEDFS_VERSION:-latest}
+    restart: "no"
+    depends_on:
+      seaweedfs:
+        condition: service_healthy
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        echo "s3.bucket.create -name loki-data" | weed shell -master=seaweedfs:9333
+        echo "s3.bucket.create -name loki-ruler" | weed shell -master=seaweedfs:9333
+    networks:
+      - loki
 
   # ====== Node Exporter (Host System Metrics Exporter) ======
   node-exporter:
