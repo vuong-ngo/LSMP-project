@@ -14,7 +14,6 @@ import json
 from pathlib import Path
 import pandas as pd
 import numpy as np
-from sklearn.model_selection import train_test_split
 
 BASE_DIR = Path(__file__).resolve().parent.parent.parent.parent
 if str(BASE_DIR / "src") not in sys.path:
@@ -33,51 +32,6 @@ from lsmp_ai.io.data_loader import DataLoader
 logger = setup_logger(__name__)
 
 
-def _validate_canonical_splits(
-    canonical_dir: Path,
-    train_df: pd.DataFrame,
-    val_df: pd.DataFrame,
-    test_df: pd.DataFrame,
-) -> dict:
-    """Validate the manifest-backed split contract before production training."""
-    with (canonical_dir / "split_manifest.json").open("r", encoding="utf-8") as stream:
-        manifest = json.load(stream)
-    expected = manifest.get("saved_counts", {})
-    actual = {
-        "train_benign": len(train_df),
-        "validation": len(val_df),
-        "test": len(test_df),
-    }
-    for name, count in actual.items():
-        if expected.get(name) is not None and int(expected[name]) != count:
-            raise ValueError(
-                f"Canonical split count mismatch for {name}: "
-                f"manifest={expected[name]}, file={count}"
-            )
-    if not train_df.get("label", pd.Series(dtype=object)).astype(str).str.strip().str.lower().isin(
-        {"normal", "benign", "clean", "0", "0.0", "inlier"}
-    ).all():
-        raise ValueError("train_benign.csv contains non-benign labels")
-    if all("entity_id" in frame.columns for frame in (train_df, val_df, test_df)):
-        sets = [
-            set(frame["entity_id"].dropna().astype(str))
-            for frame in (train_df, val_df, test_df)
-        ]
-        overlaps = {
-            "train_validation": len(sets[0] & sets[1]),
-            "train_test": len(sets[0] & sets[2]),
-            "validation_test": len(sets[1] & sets[2]),
-        }
-        if any(overlaps.values()):
-            raise ValueError(f"Canonical entity overlap detected: {overlaps}")
-    return {
-        "manifest": str(canonical_dir / "split_manifest.json"),
-        "saved_counts": expected,
-        "actual_counts": actual,
-        "entity_disjoint": bool(manifest.get("entity_disjoint", False)),
-    }
-
-
 def run_training(
     dataset_path: str | Path | None = None,
     source: str = "cicids2017",
@@ -90,95 +44,67 @@ def run_training(
     print(f"🚀 LSMP AI ENGINE — PRODUCTION MODEL TRAINING PIPELINE ({model_version})")
     print("=" * 80)
 
-    # 1. Load Dataset
+    from lsmp_ai.common.constants import LABEL_NORMAL_ALIASES, LABEL_ANOMALY_ALIASES
+
+    # 1. Load Dataset (Directory-first: automatically discovers pre-split files)
     if dataset_path:
         input_path = Path(dataset_path).resolve()
         if not input_path.exists():
-            raise FileNotFoundError(f"[DATA ERROR] Specified dataset file does not exist: {input_path}")
-        if input_path.is_dir():
-            canonical_dir = input_path
-        else:
-            canonical_dir = input_path.parent
-        canonical_files = {
-            name: canonical_dir / name
-            for name in ("train_benign.csv", "val.csv", "test.csv")
-        }
-        if all(path.exists() for path in canonical_files.values()):
-            manifest_path = canonical_dir / "split_manifest.json"
-            if not manifest_path.exists():
-                raise ValueError(
-                    f"Found split CSVs in {canonical_dir}, but split_manifest.json "
-                    "is missing. Refusing to call this data canonical. "
-                    f"Resolved dataset path: {input_path}. "
-                    "From the LSMP-Project directory, use "
-                    "../LSMP-REFACTOR/Data-HCMUE/data/processed/hcmue/dataset.csv "
-                    "or run the command from the LSMP-REFACTOR root with "
-                    "Data-HCMUE/data/processed/hcmue/dataset.csv."
-                )
-            logger.info(
-                "Loading canonical train_benign/val/test files from [DATA]: "
-                f"{canonical_dir}"
+            raise FileNotFoundError(f"[DATA ERROR] Specified dataset path does not exist: {input_path}")
+
+        split_dir = DataLoader.resolve_split_directory(input_path, base_dir=BASE_DIR)
+        if split_dir is not None:
+            train_df, val_df, test_df, _ = DataLoader.load_split_directory(split_dir, optimize=False)
+            dataset_source = f"{split_dir} (pre-split directory)"
+        elif input_path.is_dir():
+            raise FileNotFoundError(
+                f"Split directory {input_path} must contain test.csv and either train_benign.csv or train.csv."
             )
-            train_df = pd.read_csv(canonical_files["train_benign.csv"])
-            val_df = pd.read_csv(canonical_files["val.csv"])
-            test_df = pd.read_csv(canonical_files["test.csv"])
-            canonical_validation = _validate_canonical_splits(
-                canonical_dir, train_df, val_df, test_df
-            )
-            dataset_source = f"{canonical_dir} (canonical split files)"
         else:
-            if input_path.is_dir():
-                raise FileNotFoundError(
-                    f"Canonical directory {input_path} must contain "
-                    "train_benign.csv, val.csv, and test.csv."
-                )
-            logger.info(f"Loading non-canonical custom dataset from [DATA]: {input_path}...")
+            logger.info(f"Loading standalone dataset CSV from [DATA]: {input_path}...")
             df_full = pd.read_csv(input_path)
             dataset_source = str(input_path)
-            from scripts.prepare_data import temporal_split
-            tr, va, te = temporal_split(df_full, frac=(0.6, 0.2, 0.2))
-            train_df = tr[(tr['label'] == LABEL_NORMAL) | (tr['label'] == 'Normal') | (tr['label'] == 0)].reset_index(drop=True)
+            tr, va, te = DataLoader.temporal_split_df(df_full, frac=(0.6, 0.2, 0.2))
+            tr_lbl = tr["label"].astype(str).str.strip().str.lower() if "label" in tr.columns else pd.Series("normal", index=tr.index)
+            train_df = tr[tr_lbl.isin(LABEL_NORMAL_ALIASES)].reset_index(drop=True)
             val_df = va.reset_index(drop=True)
             test_df = te.reset_index(drop=True)
     else:
         if source not in {"cicids2017", "loghub"}:
             raise ValueError("source must be one of: cicids2017, loghub")
-        source_dir = BASE_DIR / "data" / "processed" / source
-        full_dataset_path = source_dir / f"{source}_dataset.csv"
-        train_path = source_dir / "train.csv"
-        benign_train_path = source_dir / "train_benign.csv"
-        val_path = source_dir / "val.csv"
-        test_path = source_dir / "test.csv"
 
-        if train_path.exists() and test_path.exists():
-            logger.info(f"Loading pre-split dataset files from [DATA]: {train_path} and {test_path}...")
-            train_df = pd.read_csv(benign_train_path if benign_train_path.exists() else train_path)
-            val_df = pd.read_csv(val_path) if val_path.exists() else pd.DataFrame()
-            test_df = pd.read_csv(test_path)
-            # Scientific novelty-detection training must use benign rows only.
-            # The prepared directory also contains train_benign.csv, but
-            # filtering here protects callers that provide only train.csv.
-            if "label" in train_df.columns:
-                train_df = train_df[
-                    train_df["label"].astype(str).str.strip().str.lower().isin(
-                        {"normal", "benign", "0", "inlier"}
-                    )
-                ].reset_index(drop=True)
-            dataset_source = f"data/processed/{source}/ (source-specific 60/20/20 temporal split)"
-        elif full_dataset_path.exists():
-            logger.info(f"Loading primary dataset from [DATA]: {full_dataset_path}...")
+        candidate_dirs = [
+            BASE_DIR / "data" / "processed" / "source_splits" / source,
+            BASE_DIR / "data" / "processed" / source,
+            BASE_DIR / "data" / "train_test_split",
+        ]
+        split_dir = next((d for d in candidate_dirs if DataLoader.has_split_files(d)), None)
+
+        if split_dir is not None:
+            train_df, val_df, test_df, _ = DataLoader.load_split_directory(split_dir, optimize=False)
+            dataset_source = f"{split_dir} (pre-split directory)"
+        else:
+            fallback_csvs = [
+                BASE_DIR / "data" / "processed" / "source_splits" / source / f"{source}_dataset.csv",
+                BASE_DIR / "data" / "processed" / source / f"{source}_dataset.csv",
+                BASE_DIR / "data" / "processed" / "dataset.csv",
+            ]
+            full_dataset_path = next((p for p in fallback_csvs if p.exists()), None)
+            if full_dataset_path is None:
+                raise FileNotFoundError(
+                    f"[DATA ERROR] No pre-split directory or dataset CSV found under {BASE_DIR / 'data'}. "
+                    "Pass --dataset <split_dir> or prepare the dataset first."
+                )
+            logger.info(f"Loading fallback dataset from [DATA]: {full_dataset_path}...")
             df_full = pd.read_csv(full_dataset_path)
-            dataset_source = f"data/processed/{source}_dataset.csv"
-            from scripts.prepare_data import temporal_split
-            tr, va, te = temporal_split(df_full, frac=(0.6, 0.2, 0.2))
-            train_df = tr[(tr['label'] == LABEL_NORMAL) | (tr['label'] == 'Normal') | (tr['label'] == 0)].reset_index(drop=True)
+            dataset_source = str(full_dataset_path)
+            tr, va, te = DataLoader.temporal_split_df(df_full, frac=(0.6, 0.2, 0.2))
+            tr_lbl = tr["label"].astype(str).str.strip().str.lower() if "label" in tr.columns else pd.Series("normal", index=tr.index)
+            train_df = tr[tr_lbl.isin(LABEL_NORMAL_ALIASES)].reset_index(drop=True)
             val_df = va.reset_index(drop=True)
             test_df = te.reset_index(drop=True)
-        else:
-            raise FileNotFoundError(f"[DATA ERROR] Dataset files not found in {BASE_DIR / 'data'}. Run `python scripts/prepare_data.py` first.")
 
     # Standardize label aliases and apply Policy A2 (isolate unknowns)
-    from lsmp_ai.common.constants import LABEL_NORMAL_ALIASES, LABEL_ANOMALY_ALIASES
     for df_split in [train_df, val_df, test_df]:
         if not df_split.empty and "label" in df_split.columns:
             s_lbl = df_split["label"].astype(str).str.strip().str.lower()
@@ -339,7 +265,7 @@ def run_training(
 
 def main():
     parser = argparse.ArgumentParser(description="LSMP Production AI Cascade Model Training Script")
-    parser.add_argument("--dataset", "-f", type=str, default=None, help="[DATA] Path to input training dataset CSV")
+    parser.add_argument("--dataset", "-f", type=str, default=None, help="[DATA] Path to pre-split dataset directory (e.g. data/train_test_split) or standalone CSV")
     parser.add_argument("--source", choices=("cicids2017", "loghub"), default="cicids2017",
                         help="Prepared source to benchmark when --dataset is not supplied")
     parser.add_argument("--model-version", "-v", type=str, default="cascade-v1.0", help="Model version identifier to register")

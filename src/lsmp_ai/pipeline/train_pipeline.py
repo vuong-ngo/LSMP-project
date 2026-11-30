@@ -51,108 +51,123 @@ class TrainPipeline:
     ) -> str:
         """Executes full training pipeline, fitting feature pipeline and CascadeModel."""
         logger.info("Initializing TrainPipeline run...")
+        from pathlib import Path
+        from lsmp_ai.common.constants import LABEL_NORMAL_ALIASES, LABEL_ANOMALY_ALIASES
+
+        feature_cols = config.features if (config and hasattr(config, "features") and config.features) else list(FEATURE_COLUMNS)
+
+        def _standardize_frame(frame: pd.DataFrame) -> pd.DataFrame:
+            if frame.empty:
+                return frame
+            if 'label' not in frame.columns:
+                logger.warning("No 'label' column found in features. Assuming all samples are benign baseline.")
+                frame['label'] = LABEL_NORMAL
+            df_labeled, df_unknown = DataLoader.audit_and_separate_unknowns(frame, label_col='label')
+            if not df_unknown.empty:
+                logger.info(f"Policy A2: Separated {len(df_unknown)} unknown samples to data/unlabeled/unlabeled_samples.csv; excluded from training.")
+            s_lbl = df_labeled['label'].astype(str).str.strip().str.lower()
+            df_labeled.loc[s_lbl.isin(LABEL_NORMAL_ALIASES), 'label'] = LABEL_NORMAL
+            df_labeled.loc[s_lbl.isin(LABEL_ANOMALY_ALIASES), 'label'] = LABEL_ANOMALY
+            missing_feats = [col for col in feature_cols if col not in df_labeled.columns]
+            if missing_feats:
+                logger.warning(f"Missing feature columns in data: {missing_feats}. Creating zeros.")
+                for col in missing_feats:
+                    df_labeled[col] = 0.0
+            return df_labeled
+
+        pre_split_loaded = False
+        df_raw = pd.DataFrame()
+        train_df = pd.DataFrame()
+        val_df = pd.DataFrame()
+        test_df = pd.DataFrame()
+
         if dataset_path:
-            df_raw = self.data_loader.load_from_csv(dataset_path)
+            p = Path(dataset_path)
+            split_dir = DataLoader.resolve_split_directory(p, base_dir=_BASE_DIR)
+            if split_dir is not None:
+                train_df, val_df, test_df, _ = DataLoader.load_split_directory(split_dir, optimize=False)
+                train_df = _standardize_frame(train_df)
+                val_df = _standardize_frame(val_df)
+                test_df = _standardize_frame(test_df)
+                pre_split_loaded = True
+            elif p.is_dir():
+                raise ModelTrainingError(
+                    f"Split directory {p} must contain test.csv and either train_benign.csv or train.csv."
+                )
+            else:
+                df_raw = self.data_loader.load_from_csv(dataset_path)
         else:
             try:
                 df_raw = self.data_loader.load_from_db()
             except Exception as e:
-                logger.warning(f"Could not load data from DB: {e}. Checking fallback CSV.")
+                logger.warning(f"Could not load data from DB: {e}. Checking pre-split directory / fallback CSV.")
                 df_raw = pd.DataFrame()
 
-        if df_raw.empty:
-            fallback_path = os.path.join(
-                os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))),
-                "data", "processed", "dataset.csv"
-            )
-            if not os.path.exists(fallback_path):
-                logger.info("Processed dataset not found. Triggering automated CICIDS2017 dataset preparation...")
-                try:
-                    from scripts.prepare_data import prepare_dataset
-                    prepare_dataset()
-                except Exception as prep_err:
-                    logger.warning(f"Could not prepare CICIDS2017 dataset: {prep_err}")
+            if df_raw.empty:
+                split_dir = DataLoader.resolve_split_directory(None, base_dir=_BASE_DIR)
+                if split_dir is not None:
+                    train_df, val_df, test_df, _ = DataLoader.load_split_directory(split_dir, optimize=False)
+                    train_df = _standardize_frame(train_df)
+                    val_df = _standardize_frame(val_df)
+                    test_df = _standardize_frame(test_df)
+                    pre_split_loaded = True
+                else:
+                    fallback_path = os.path.join(_BASE_DIR, "data", "processed", "dataset.csv")
+                    if os.path.exists(fallback_path):
+                        df_raw = self.data_loader.load_from_csv(fallback_path)
+                    else:
+                        raise ModelTrainingError("Training dataset is empty. Cannot train model.")
 
-            if os.path.exists(fallback_path):
-                df_raw = self.data_loader.load_from_csv(fallback_path)
-            else:
-                raise ModelTrainingError("Training dataset is empty. Cannot train model.")
-
-        if 'label' not in df_raw.columns:
-            logger.warning("No 'label' column found in raw features. Assuming all samples are benign baseline.")
-            df_raw['label'] = LABEL_NORMAL
-
-        # Policy A2: Separate unknown samples into data/unlabeled/ (never train on unknowns)
-        df_labeled, df_unknown = DataLoader.audit_and_separate_unknowns(df_raw, label_col='label')
-        if not df_unknown.empty:
-            logger.info(f"Policy A2: Separated {len(df_unknown)} unknown samples to data/unlabeled/unlabeled_samples.csv; excluded from training.")
-        df_raw = df_labeled
-
-        # Standardize benign / attack / anomaly aliases to canonical labels
-        from lsmp_ai.common.constants import LABEL_NORMAL_ALIASES, LABEL_ANOMALY_ALIASES
-        s_lbl = df_raw['label'].astype(str).str.strip().str.lower()
-        df_raw.loc[s_lbl.isin(LABEL_NORMAL_ALIASES), 'label'] = LABEL_NORMAL
-        df_raw.loc[s_lbl.isin(LABEL_ANOMALY_ALIASES), 'label'] = LABEL_ANOMALY
-
-        feature_cols = config.features if (config and hasattr(config, "features") and config.features) else list(FEATURE_COLUMNS)
-        missing_feats = [col for col in feature_cols if col not in df_raw.columns]
-        if missing_feats:
-            logger.warning(f"Missing feature columns in training data: {missing_feats}. Creating zeros.")
-            for col in missing_feats:
-                df_raw[col] = 0.0
-
-        total_samples = len(df_raw)
-        normal_count = int((df_raw['label'] == LABEL_NORMAL).sum())
-        anomaly_count = int((df_raw['label'] == LABEL_ANOMALY).sum())
-
-        val_df = pd.DataFrame()
-        val_ratio = getattr(self.data_config, "val_ratio", 0.0)
-        train_ratio = getattr(self.data_config, "train_ratio", 0.6)
-
-        df_normal = df_raw[df_raw['label'] == LABEL_NORMAL]
-        df_anomaly = df_raw[df_raw['label'] == LABEL_ANOMALY]
-
-        if val_ratio > 0.0:
-            test_ratio = getattr(self.data_config, "test_ratio", 0.2)
-            try:
-                from scripts.prepare_data import temporal_split
-            except ImportError:
-                def temporal_split(df: pd.DataFrame, frac=(0.6, 0.2, 0.2)):
-                    sort_col = "window_end" if "window_end" in df.columns else ("timestamp" if "timestamp" in df.columns else None)
-                    df_s = df.sort_values(sort_col).reset_index(drop=True) if sort_col else df.reset_index(drop=True)
-                    n_s = len(df_s)
-                    i1_s = int(n_s * frac[0])
-                    i2_s = int(n_s * (frac[0] + frac[1]))
-                    return df_s.iloc[:i1_s], df_s.iloc[i1_s:i2_s], df_s.iloc[i2_s:]
-
-            tr, va, te = temporal_split(df_raw, frac=(train_ratio, val_ratio, test_ratio))
-            train_df = tr[tr['label'] == LABEL_NORMAL].reset_index(drop=True)
-            val_df = va.reset_index(drop=True)
-            test_df = te.reset_index(drop=True)
-            logger.info(
-                f"SME-kit 3-way Temporal Split: Train={len(train_df)} (Pure Normal), "
-                f"Val={len(val_df)} (Normal: {(val_df['label']==LABEL_NORMAL).sum()}, Anom: {(val_df['label']==LABEL_ANOMALY).sum()}), "
-                f"Test={len(test_df)} (Normal: {(test_df['label']==LABEL_NORMAL).sum()}, Anom: {(test_df['label']==LABEL_ANOMALY).sum()})"
-            )
-        elif not df_normal.empty and not df_anomaly.empty:
-            test_ratio = 1.0 - train_ratio
-            df_normal_train, df_normal_test = train_test_split(
-                df_normal, test_size=test_ratio, random_state=42
-            )
-            train_df = df_normal_train.reset_index(drop=True)
-            test_df = pd.concat(
-                [df_normal_test, df_anomaly], ignore_index=True
-            ).sample(frac=1.0, random_state=42).reset_index(drop=True)
-            logger.info(
-                f"One-Class Split: Train={len(train_df)} (100% Normal), "
-                f"Test={len(test_df)} (Normal: {len(df_normal_test)}, Anomaly: {len(df_anomaly)})"
-            )
+        if pre_split_loaded:
+            total_samples = len(train_df) + len(val_df) + len(test_df)
+            normal_count = int((train_df['label'] == LABEL_NORMAL).sum()) + (
+                int((val_df['label'] == LABEL_NORMAL).sum()) if not val_df.empty else 0
+            ) + int((test_df['label'] == LABEL_NORMAL).sum())
+            anomaly_count = (
+                int((val_df['label'] == LABEL_ANOMALY).sum()) if not val_df.empty else 0
+            ) + int((test_df['label'] == LABEL_ANOMALY).sum())
         else:
-            test_ratio = 1.0 - train_ratio
-            strat = df_raw['label'] if ('label' in df_raw.columns and len(df_raw['label'].unique()) > 1) else None
-            train_df, test_df = train_test_split(
-                df_raw, test_size=test_ratio, random_state=42, stratify=strat
-            )
+            df_raw = _standardize_frame(df_raw)
+            total_samples = len(df_raw)
+            normal_count = int((df_raw['label'] == LABEL_NORMAL).sum())
+            anomaly_count = int((df_raw['label'] == LABEL_ANOMALY).sum())
+
+            val_ratio = getattr(self.data_config, "val_ratio", 0.0)
+            train_ratio = getattr(self.data_config, "train_ratio", 0.6)
+
+            df_normal = df_raw[df_raw['label'] == LABEL_NORMAL]
+            df_anomaly = df_raw[df_raw['label'] == LABEL_ANOMALY]
+
+            if val_ratio > 0.0:
+                test_ratio = getattr(self.data_config, "test_ratio", 0.2)
+                tr, va, te = DataLoader.temporal_split_df(df_raw, frac=(train_ratio, val_ratio, test_ratio))
+                train_df = tr[tr['label'] == LABEL_NORMAL].reset_index(drop=True)
+                val_df = va.reset_index(drop=True)
+                test_df = te.reset_index(drop=True)
+                logger.info(
+                    f"SME-kit 3-way Temporal Split: Train={len(train_df)} (Pure Normal), "
+                    f"Val={len(val_df)} (Normal: {(val_df['label']==LABEL_NORMAL).sum()}, Anom: {(val_df['label']==LABEL_ANOMALY).sum()}), "
+                    f"Test={len(test_df)} (Normal: {(test_df['label']==LABEL_NORMAL).sum()}, Anom: {(test_df['label']==LABEL_ANOMALY).sum()})"
+                )
+            elif not df_normal.empty and not df_anomaly.empty:
+                test_ratio = 1.0 - train_ratio
+                df_normal_train, df_normal_test = train_test_split(
+                    df_normal, test_size=test_ratio, random_state=42
+                )
+                train_df = df_normal_train.reset_index(drop=True)
+                test_df = pd.concat(
+                    [df_normal_test, df_anomaly], ignore_index=True
+                ).sample(frac=1.0, random_state=42).reset_index(drop=True)
+                logger.info(
+                    f"One-Class Split: Train={len(train_df)} (100% Normal), "
+                    f"Test={len(test_df)} (Normal: {len(df_normal_test)}, Anomaly: {len(df_anomaly)})"
+                )
+            else:
+                test_ratio = 1.0 - train_ratio
+                strat = df_raw['label'] if ('label' in df_raw.columns and len(df_raw['label'].unique()) > 1) else None
+                train_df, test_df = train_test_split(
+                    df_raw, test_size=test_ratio, random_state=42, stratify=strat
+                )
 
         if train_df.empty:
             raise ModelTrainingError(

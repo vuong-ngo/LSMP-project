@@ -357,11 +357,14 @@ def run_iforest_ocsvm_comparison(
 
         df = None
         prepared_loaded = False
-        prepared_train = Path("data/processed/cicids2017/train_benign.csv")
-        prepared_test = Path("data/processed/cicids2017/test.csv")
-        if prepared_train.exists() and prepared_test.exists():
-            train_df = pd.read_csv(prepared_train)
-            test_df = pd.read_csv(prepared_test)
+        from lsmp_ai.io.data_loader import DataLoader
+
+        split_dir = DataLoader.resolve_split_directory(
+            dataset_path,
+            preferred_sources=("cicids2017", "loghub"),
+        )
+        if split_dir is not None:
+            train_df, _, test_df, _ = DataLoader.load_split_directory(split_dir, optimize=False)
             feature_cols = [c for c in FEATURE_COLUMNS if c in train_df.columns and c in test_df.columns]
             X_train = train_df[feature_cols]
             X_test = test_df[feature_cols]
@@ -372,30 +375,38 @@ def run_iforest_ocsvm_comparison(
                 np.zeros(len(test_df), dtype=int)
             )
             prepared_loaded = True
-        if dataset_path and Path(dataset_path).exists():
+        elif dataset_path and Path(dataset_path).is_file():
             df = pd.read_csv(dataset_path)
+        elif dataset_path and Path(dataset_path).is_dir():
+            raise FileNotFoundError(
+                f"Split directory {dataset_path} must contain test.csv and either train_benign.csv or train.csv."
+            )
         elif df is None:
-            default_paths = [Path("data/processed/cicids2017/cicids2017_dataset.csv")]
+            default_paths = [
+                Path("data/processed/source_splits/cicids2017/cicids2017_dataset.csv"),
+                Path("data/processed/cicids2017/cicids2017_dataset.csv"),
+                Path("data/processed/dataset.csv"),
+            ]
             for p in default_paths:
                 if p.exists():
                     df = pd.read_csv(p)
                     break
 
-        if not prepared_loaded and isinstance(df, pd.DataFrame):
-            feature_cols = [c for c in FEATURE_COLUMNS if c in df.columns]
-            label_col = "label" if "label" in df.columns else ("ground_truth_label" if "ground_truth_label" in df.columns else None)
-            X = df[feature_cols]
-            y = df[label_col] if label_col else np.zeros(len(df))
-            split_idx = int(len(df) * 0.7)
-            X_train = X.iloc[:split_idx]
-            X_test = X.iloc[split_idx:]
-            y_train = y.iloc[:split_idx]
-            y_test = y.iloc[split_idx:]
-        else:
-            raise FileNotFoundError(
-                "No benchmark dataset found. Pass dataset_path explicitly or prepare "
-                "data/processed/cicids2017/cicids2017_dataset.csv."
-            )
+        if not prepared_loaded:
+            if isinstance(df, pd.DataFrame):
+                feature_cols = [c for c in FEATURE_COLUMNS if c in df.columns]
+                label_col = "label" if "label" in df.columns else ("ground_truth_label" if "ground_truth_label" in df.columns else None)
+                X = df[feature_cols]
+                y = df[label_col] if label_col else np.zeros(len(df))
+                split_idx = int(len(df) * 0.7)
+                X_train = X.iloc[:split_idx]
+                X_test = X.iloc[split_idx:]
+                y_train = y.iloc[:split_idx]
+                y_test = y.iloc[split_idx:]
+            else:
+                raise FileNotFoundError(
+                    "No benchmark dataset found. Pass a split directory or CSV via dataset_path."
+                )
 
     comparator = ModelComparator(
         iforest_params=iforest_params,

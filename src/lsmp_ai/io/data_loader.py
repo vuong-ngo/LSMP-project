@@ -61,12 +61,162 @@ class DataLoader:
 
     def load_train_test(
         self,
-        train_path: str | Path = "data/processed/train_test_split/train.csv",
-        test_path: str | Path = "data/processed/train_test_split/test.csv",
+        train_path: str | Path = "data/train_test_split/train.csv",
+        test_path: str | Path = "data/train_test_split/test.csv",
     ) -> tuple[pd.DataFrame, pd.DataFrame]:
         train = self.load_from_csv(train_path)
         test = self.load_from_csv(test_path)
         return train, test
+
+    @staticmethod
+    def has_split_files(directory: Union[str, Path]) -> bool:
+        """Returns True if directory contains pre-split train/test CSV files."""
+        d = Path(directory)
+        if not d.is_dir():
+            return False
+        has_train = (d / "train_benign.csv").exists() or (d / "train.csv").exists()
+        has_test = (d / "test.csv").exists()
+        return has_train and has_test
+
+    @staticmethod
+    def resolve_split_directory(
+        dataset_path: Optional[Union[str, Path]] = None,
+        base_dir: Optional[Union[str, Path]] = None,
+        preferred_sources: Tuple[str, ...] = ("cicids2017", "loghub"),
+    ) -> Optional[Path]:
+        """Resolves a pre-split dataset directory without depending on data-prep scripts.
+
+        If `dataset_path` is a directory, checks it directly (and `train_test_split` subdir).
+        If `dataset_path` is a split CSV (e.g. `train_benign.csv`, `train.csv`, `val.csv`, `test.csv`),
+        checks its parent directory.
+        If `dataset_path` is None, searches standard project split locations.
+        """
+        root = Path(base_dir) if base_dir else Path(__file__).resolve().parent.parent.parent.parent
+
+        if dataset_path is not None:
+            p = Path(dataset_path).resolve()
+            if p.is_dir():
+                if DataLoader.has_split_files(p):
+                    return p
+                sub = p / "train_test_split"
+                if DataLoader.has_split_files(sub):
+                    return sub
+                return None
+            if p.is_file() and p.name in {"train_benign.csv", "train.csv", "val.csv", "test.csv"}:
+                if DataLoader.has_split_files(p.parent):
+                    return p.parent
+            return None
+
+        candidates: list[Path] = [root / "data" / "train_test_split"]
+        for src in preferred_sources:
+            candidates.append(root / "data" / "processed" / "source_splits" / src)
+            candidates.append(root / "data" / "processed" / src)
+
+        for cand in candidates:
+            if DataLoader.has_split_files(cand):
+                return cand
+        return None
+
+    @staticmethod
+    def load_split_directory(
+        split_dir: Union[str, Path],
+        optimize: bool = True,
+    ) -> Tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, Dict[str, Any]]:
+        """Loads pre-split train_benign/train, val, and test CSVs from a directory.
+
+        Validates `split_manifest.json` if present (enforcing entity disjointness
+        only when `entity_disjoint` is explicitly True).
+        """
+        d = Path(split_dir).resolve()
+        if not DataLoader.has_split_files(d):
+            raise FileNotFoundError(
+                f"Split directory {d} must contain test.csv and either train_benign.csv or train.csv."
+            )
+
+        benign_path = d / "train_benign.csv"
+        train_path = d / "train.csv"
+        val_path = d / "val.csv"
+        test_path = d / "test.csv"
+
+        train_df = pd.read_csv(benign_path if benign_path.exists() else train_path)
+        val_df = pd.read_csv(val_path) if val_path.exists() else pd.DataFrame()
+        test_df = pd.read_csv(test_path)
+
+        from lsmp_ai.common.constants import LABEL_NORMAL_ALIASES
+        if "label" in train_df.columns:
+            benign_mask = (
+                train_df["label"].astype(str).str.strip().str.lower().isin(LABEL_NORMAL_ALIASES)
+            )
+            if benign_path.exists() and not benign_mask.all():
+                raise ValueError("train_benign.csv contains non-benign labels")
+            train_df = train_df[benign_mask].reset_index(drop=True)
+
+        manifest_info: Dict[str, Any] = {}
+        manifest_path = d / "split_manifest.json"
+        if manifest_path.exists():
+            with manifest_path.open("r", encoding="utf-8") as stream:
+                manifest = json.load(stream)
+            if manifest.get("training_allowed") is False:
+                raise ValueError(f"Manifest in {d} marks training_allowed=false.")
+            expected = manifest.get("saved_counts", {})
+            actual = {
+                "train_benign": len(train_df),
+                "validation": len(val_df),
+                "test": len(test_df),
+            }
+            for name, count in actual.items():
+                if name == "validation" and not val_path.exists():
+                    continue
+                if expected.get(name) is not None and int(expected[name]) != count:
+                    raise ValueError(
+                        f"Split count mismatch for {name} in {d}: "
+                        f"manifest={expected[name]}, file={count}"
+                    )
+            if manifest.get("entity_disjoint", False) and all(
+                "entity_id" in frame.columns for frame in (train_df, val_df, test_df) if not frame.empty
+            ):
+                sets = [
+                    set(frame["entity_id"].dropna().astype(str))
+                    for frame in (train_df, val_df, test_df)
+                    if not frame.empty
+                ]
+                if len(sets) >= 2 and any(
+                    len(sets[i] & sets[j]) > 0
+                    for i in range(len(sets))
+                    for j in range(i + 1, len(sets))
+                ):
+                    raise ValueError(f"Canonical entity overlap detected in {d} despite entity_disjoint=true")
+            manifest_info = {
+                "manifest": str(manifest_path),
+                "saved_counts": expected,
+                "actual_counts": actual,
+                "entity_disjoint": bool(manifest.get("entity_disjoint", False)),
+            }
+
+        if optimize:
+            train_df = DataLoader.optimize_dtypes(train_df)
+            test_df = DataLoader.optimize_dtypes(test_df)
+            if not val_df.empty:
+                val_df = DataLoader.optimize_dtypes(val_df)
+
+        logger.info(
+            f"Loaded pre-split dataset from directory {d} "
+            f"(train={len(train_df):,}, val={len(val_df):,}, test={len(test_df):,})."
+        )
+        return train_df, val_df, test_df, manifest_info
+
+    @staticmethod
+    def temporal_split_df(
+        df: pd.DataFrame,
+        frac: Tuple[float, float, float] = (0.6, 0.2, 0.2),
+    ) -> Tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+        """Self-contained chronological 3-way split (Train/Val/Test) for standalone CSV inputs."""
+        sort_col = next((c for c in ("window_end", "window_start", "timestamp") if c in df.columns), None)
+        df_s = df.sort_values(sort_col).reset_index(drop=True) if sort_col else df.reset_index(drop=True)
+        n_s = len(df_s)
+        i1_s = int(n_s * frac[0])
+        i2_s = int(n_s * (frac[0] + frac[1]))
+        return df_s.iloc[:i1_s], df_s.iloc[i1_s:i2_s], df_s.iloc[i2_s:]
 
     @staticmethod
     def optimize_dtypes(df: pd.DataFrame, feature_cols: list[str] | None = None) -> pd.DataFrame:

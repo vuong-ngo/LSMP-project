@@ -61,34 +61,35 @@ def run_evaluation(
             return False
         logger.warning("DATABASE_URL is not set. Offline mode: DB metric export will be skipped.")
 
-    # Resolve dataset path: default to canonical loghub benchmark if present
-    if dataset_path:
+    # Resolve dataset path (directory-first: automatically discovers pre-split files)
+    canonical_dir = DataLoader.resolve_split_directory(
+        dataset_path,
+        base_dir=BASE_DIR,
+        preferred_sources=("loghub", "cicids2017"),
+    )
+    if canonical_dir is not None:
+        ds_path = canonical_dir
+    elif dataset_path:
         ds_path = Path(dataset_path)
-    elif (BASE_DIR / "data" / "processed" / "loghub" / "test.csv").exists():
-        ds_path = BASE_DIR / "data" / "processed" / "loghub"
-    elif (BASE_DIR / "data" / "processed" / "source_splits" / "loghub" / "test.csv").exists():
-        ds_path = BASE_DIR / "data" / "processed" / "source_splits" / "loghub"
     else:
-        ds_path = BASE_DIR / "data" / "processed" / "cicids2017" / "cicids2017_dataset.csv"
+        ds_path = BASE_DIR / "data" / "processed" / "dataset.csv"
 
     if not ds_path.exists():
         logger.error(
-            f"[DATA ERROR] Dataset file or directory not found at {ds_path}. "
-            "Prepare the source-specific dataset first or pass --dataset explicitly. "
-            "Legacy combined/test artifacts are not valid scientific defaults."
+            f"[DATA ERROR] Dataset directory or file not found at {ds_path}. "
+            "Pass --dataset <split_dir> or prepare the dataset first."
+        )
+        return False
+
+    if ds_path.is_dir() and canonical_dir is None:
+        logger.error(
+            f"[DATA ERROR] Directory {ds_path} does not contain pre-split files "
+            "(test.csv and train_benign.csv/train.csv)."
         )
         return False
 
     feature_cols = list(FEATURE_COLUMNS)
     df_unknown = pd.DataFrame()
-    canonical_dir = None
-
-    # Check if ds_path is a directory or points inside a directory with canonical splits
-    check_dir = ds_path if ds_path.is_dir() else ds_path.parent
-    if (check_dir / "val.csv").exists() and (check_dir / "test.csv").exists() and (
-        (check_dir / "train_benign.csv").exists() or (check_dir / "train.csv").exists()
-    ):
-        canonical_dir = check_dir
 
     if canonical_dir is not None:
         logger.info(f"Loading canonical pre-split dataset from directory: {canonical_dir}...")
