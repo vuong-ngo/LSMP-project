@@ -60,7 +60,7 @@ else
 fi
 
 # Create required directory structure
-mkdir -p "$PROJECT_ROOT/logs" "$PROJECT_ROOT/reports" "$PROJECT_ROOT/models_store" "$PROJECT_ROOT/data/interim" "$PROJECT_ROOT/data/processed" "$PROJECT_ROOT/data/raw"
+mkdir -p "$PROJECT_ROOT/logs" "$PROJECT_ROOT/reports" "$PROJECT_ROOT/models_store" "$PROJECT_ROOT/data/interim" "$PROJECT_ROOT/data/processed" "$PROJECT_ROOT/data/raw" "$PROJECT_ROOT/data/train_test_split"
 
 # Step 3: Create Python Virtual Environment & Install Dependencies
 echo -e "\n${YELLOW}[Step 3/5] Setting up Python Virtual Environment (.venv)...${NC}"
@@ -72,21 +72,31 @@ else
 fi
 
 export PATH="$PROJECT_ROOT/.venv/bin:$PATH"
-echo -e "  [i] Upgrading pip & installing dependencies..."
-pip install --quiet -e "$PROJECT_ROOT[all]"
+echo -e "  [i] Upgrading pip/setuptools & installing dependencies..."
+"$PROJECT_ROOT/.venv/bin/python" -m pip install --quiet --upgrade pip setuptools wheel
+"$PROJECT_ROOT/.venv/bin/python" -m pip install --quiet -e "$PROJECT_ROOT[all]"
 
-# Step 4: Install System CLI (lsmp-ai) Binary
-echo -e "\n${YELLOW}[Step 4/5] Installing 'lsmp-ai' CLI Binary into ~/.local/bin...${NC}"
+# Step 4: Install System CLI (lsmp) Binary
+echo -e "\n${YELLOW}[Step 4/5] Installing 'lsmp' CLI Binary into ~/.local/bin...${NC}"
 BIN_DIR="$HOME/.local/bin"
 mkdir -p "$BIN_DIR"
 
-if [ -f "$PROJECT_ROOT/.venv/bin/lsmp-ai" ]; then
-    ln -sf "$PROJECT_ROOT/.venv/bin/lsmp-ai" "$BIN_DIR/lsmp-ai"
-    echo -e "  [✔] Linked 'lsmp-ai' binary to $BIN_DIR/lsmp-ai"
+if [ -f "$PROJECT_ROOT/.venv/bin/lsmp" ]; then
+    ln -sf "$PROJECT_ROOT/.venv/bin/lsmp" "$BIN_DIR/lsmp"
+    echo -e "  [✔] Linked 'lsmp' binary to $BIN_DIR/lsmp"
+else
+    echo -e "${RED}  [✘] Expected CLI binary not found at $PROJECT_ROOT/.venv/bin/lsmp${NC}"
+    exit 1
 fi
 
-# Step 5: Verification Unit Tests
-echo -e "\n${YELLOW}[Step 5/5] Running Verification Unit Tests...${NC}"
+if [[ ":$PATH:" != *":$BIN_DIR:"* ]]; then
+    echo -e "${YELLOW}  [!] Note: $BIN_DIR is not in your PATH. Add: export PATH=\"\$HOME/.local/bin:\$PATH\"${NC}"
+fi
+
+# Step 5: Verification CLI & Unit Tests
+echo -e "\n${YELLOW}[Step 5/5] Running Verification Checks...${NC}"
+"$PROJECT_ROOT/.venv/bin/lsmp" --help >/dev/null
+echo -e "  [✔] CLI 'lsmp' verified."
 if "$PROJECT_ROOT/.venv/bin/pytest" "$PROJECT_ROOT/tests/" -q &>/dev/null; then
     echo -e "${GREEN}  [✔] All AI Model verification tests PASSED successfully!${NC}"
 else
@@ -98,14 +108,14 @@ echo "==========================================================================
 echo "      🎉 LSMP AI MODEL ENGINE MANUAL INSTALLATION COMPLETE!"
 echo "=========================================================================="
 echo -e "${NC}"
-echo -e "  📌 ${BLUE}CLI Command Usage (Global 'lsmp-ai'):${NC}"
-echo -e "     - Train Model:           lsmp-ai train"
-echo -e "     - Run Serving Inference: lsmp-ai serve"
-echo -e "     - Evaluate Model:        lsmp-ai evaluate"
-echo -e "     - Check System Health:   lsmp-ai healthcheck"
-echo -e "     - Threat Summary Report: lsmp-ai threat-summary"
+echo -e "  📌 ${BLUE}CLI Command Usage (Global 'lsmp'):${NC}"
+echo -e "     - Train Model:           lsmp train --dataset data/train_test_split"
+echo -e "     - Run Serving Inference: lsmp serve"
+echo -e "     - Evaluate Model:        lsmp evaluate"
+echo -e "     - Check System Health:   lsmp healthcheck"
+echo -e "     - Threat Summary Report: lsmp threat-summary"
 echo ""
 echo -e "  📌 ${BLUE}Local Service Control:${NC}"
-echo -e "     - Start Background Daemon: lsmp-ai serve start"
-echo -e "     - Stop Background Daemon:  lsmp-ai serve stop"
+echo -e "     - Start Background Daemon: lsmp serve start"
+echo -e "     - Stop Background Daemon:  lsmp serve stop"
 echo "=========================================================================="

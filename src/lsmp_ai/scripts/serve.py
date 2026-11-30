@@ -119,7 +119,7 @@ def start_serving_daemon(interval: int = 10, lookback_minutes: int = 60) -> None
     if proc.poll() is None:
         print(f"✅ LSMP AI Real-time Service started successfully! PID: {proc.pid}")
         print(f"   To view live logs, run: tail -f {SERVICE_LOG}")
-        print("   To stop service, run: lsmp-ai serve stop")
+        print("   To stop service, run: lsmp serve stop")
     else:
         print(f"❌ Daemon process exited unexpectedly. Check log at: {SERVICE_LOG}")
         if SERVICE_LOG.exists():

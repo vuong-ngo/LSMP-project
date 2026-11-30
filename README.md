@@ -36,7 +36,7 @@
   - **Stage 1 (Isolation Forest)**: Rapidly classifies obvious normal traffic and severe anomaly spikes.
   - **Stage 2 (One-Class SVM)**: Focuses on the *Uncertainty Zone* (borderline boundary samples) to eliminate false positives and catch zero-day intrusions.
 - **Composite Risk Scoring Engine**: Calculates real-time threat scores ($0-100$) combining AI anomaly confidence ($60\%$) with Wazuh SIEM rule severity ($40\%$), categorized into 4 risk tiers (**Low**, **Medium**, **High**, **Critical**).
-- **Production CLI (`lsmp-ai`)**: Global CLI interface for model training, serving daemon controls, catalog inspection, healthcheck, and research benchmarks.
+- **Production CLI (`lsmp`)**: Global CLI interface for model training, serving daemon controls, catalog inspection, healthcheck, and research benchmarks.
 - **Auto-Retraining & Model Versioning**: Automated background daemons for periodic model updates and persistent catalog registry in `models_store/`.
 - **Time-Series Optimization**: Hypertable partitioning, metric compression policies, and automated retention management powered by TimescaleDB / PostgreSQL.
 - **Integrated Security Attack Simulators**: Built-in scripts for testing SSH brute-force attacks and generating synthetic Wazuh SIEM alerts.
@@ -134,7 +134,7 @@ LSMP-Project/
 ├── scripts/                 # Multi-source dataset preparation (prepare_data.py)
 ├── src/
 │   └── lsmp_ai/             # Core LSMP AI Detection Engine Package
-│       ├── cli.py           # Global Typer CLI entrypoint (`lsmp-ai`)
+│       ├── cli.py           # Global Typer CLI entrypoint (`lsmp`)
 │       ├── common/          # Utilities, config loaders, loggers, and constants
 │       ├── evaluation/      # Model benchmarks, metrics, and ablation logic
 │       ├── feature_engineering/ # 14-dimensional security feature extraction
@@ -153,7 +153,7 @@ LSMP-Project/
 
 ### Method 1: Standalone Automated Setup (Recommended)
 
-Run the automated installer script to prepare virtual environments, dependencies, system configurations, and symlink binary executables (`lsmp-ai`):
+Run the automated installer script to prepare virtual environments, dependencies, system configurations, and symlink binary executables (`lsmp`):
 
 ```bash
 chmod +x install.sh
@@ -192,50 +192,50 @@ docker compose up -d --build
 
 ## 💻 Command-Line Interface (CLI) Usage
 
-LSMP features a unified, production-ready CLI (`lsmp-ai`) with standard POSIX arguments, ANSI color formatting, and subcommands for the complete AI lifecycle.
+LSMP features a unified, production-ready CLI (`lsmp`) with standard POSIX arguments, ANSI color formatting, and subcommands for the complete AI lifecycle.
 
 ### Global CLI Subcommands Overview
 
 | Command | Action | Key Arguments |
 | :--- | :--- | :--- |
-| `lsmp-ai status` | Inspect model parameters, thresholds, DB tables, and daemon state | None (alias: `healthcheck`) |
-| `lsmp-ai train` | Train the Two-Stage Cascade model (iForest + OCSVM) | `--dataset`, `--model-version`, `--test-size`, `--grid-search` |
-| `lsmp-ai serve` | Manage real-time continuous AI detection daemon | `start`, `stop`, `status`, `--interval`, `--lookback` |
-| `lsmp-ai evaluate` | Execute ablation study, compute metrics & benchmark inference | `--dataset`, `--output`, `--runs`, `--full-ablation`, `--rule` |
-| `lsmp-ai models` | Inspect all registered model versions in `models_store/` | None |
-| `lsmp-ai threat-summary` | Display live Device Risk Index (DRI) report from database | None |
-| `lsmp-ai export-db` | Synchronize model catalog and evaluation metrics to PostgreSQL | `--db-url` |
-| `lsmp-ai version` | Display engine specifications, model architecture & features | None |
+| `lsmp status` | Inspect model parameters, thresholds, DB tables, and daemon state | None (alias: `healthcheck`) |
+| `lsmp train` | Train the Two-Stage Cascade model (iForest + OCSVM) | `--dataset`, `--model-version`, `--test-size`, `--grid-search` |
+| `lsmp serve` | Manage real-time continuous AI detection daemon | `start`, `stop`, `status`, `--interval`, `--lookback` |
+| `lsmp evaluate` | Execute ablation study, compute metrics & benchmark inference | `--dataset`, `--output`, `--runs`, `--full-ablation`, `--rule` |
+| `lsmp models` | Inspect all registered model versions in `models_store/` | None |
+| `lsmp threat-summary` | Display live Device Risk Index (DRI) report from database | None |
+| `lsmp export-db` | Synchronize model catalog and evaluation metrics to PostgreSQL | `--db-url` |
+| `lsmp version` | Display engine specifications, model architecture & features | None |
 
 ### Practical CLI Workflows
 
 ```bash
 # 1. Inspect overall engine health, model thresholds & database table status
-lsmp-ai status
+lsmp status
 
 # 2. Train a new cascade model with Grid Search tuning
-lsmp-ai train --model-version cascade-v1.1 --test-size 0.25 --grid-search
+lsmp train --model-version cascade-v1.1 --test-size 0.25 --grid-search
 
 # 3. Inspect registered versions in the model registry
-lsmp-ai models
+lsmp models
 
 # 4. Run model ablation study comparing AI vs Rule-only baselines
-lsmp-ai evaluate --runs 5 --full-ablation --output reports/ablation_study.csv
+lsmp evaluate --runs 5 --full-ablation --output reports/ablation_study.csv
 
 # 5. Export model metrics and active thresholds to TimescaleDB
-lsmp-ai export-db
+lsmp export-db
 
 # 6. Start real-time background serving daemon (polls every 10s with 60m lookback)
-lsmp-ai serve start --interval 10 --lookback 60
+lsmp serve start --interval 10 --lookback 60
 
 # 7. Check serving daemon status and last processed watermark
-lsmp-ai serve status
+lsmp serve status
 
 # 8. View live high-risk threats detected across monitored hosts
-lsmp-ai threat-summary
+lsmp threat-summary
 
 # 9. Stop the background serving daemon gracefully
-lsmp-ai serve stop
+lsmp serve stop
 ```
 
 ---
@@ -341,7 +341,7 @@ Generate synthetic Wazuh security alert logs for local testing:
 python tools/generate_random_wazuh_logs.py --count 100
 ```
 
-After running simulations, run `lsmp-ai threat-summary` to view generated risk scores in real-time.
+After running simulations, run `lsmp threat-summary` to view generated risk scores in real-time.
 
 ---
 

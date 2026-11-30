@@ -8,6 +8,8 @@
 import os
 import sys
 import json
+import time
+import threading
 import argparse
 from pathlib import Path
 
@@ -18,19 +20,68 @@ if str(BASE_DIR) not in sys.path:
     sys.path.insert(0, str(BASE_DIR))
 
 from lsmp_ai.version import __version__
-from lsmp_ai.common.logger import setup_logger
-from lsmp_ai.scripts.train import run_training
-from lsmp_ai.scripts.status import show_program_status
-from lsmp_ai.scripts.serve import start_serving_daemon, stop_serving_daemon
-from lsmp_ai.scripts.evaluate import run_evaluation
-from lsmp_ai.scripts.export_db import export_models_to_db
 
-logger = setup_logger(__name__)
+
+class _CliProgress:
+    """Lightweight, zero-dependency CLI progress bar/spinner for slow startup & commands."""
+
+    _FRAMES = ("⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏")
+
+    def __init__(self, message: str = "Processing...", width: int = 20):
+        self.message = message
+        self.width = width
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+        self._start = 0.0
+        self._is_tty = sys.stderr.isatty()
+
+    def __enter__(self):
+        self._start = time.perf_counter()
+        if self._is_tty:
+            self._thread = threading.Thread(target=self._animate, daemon=True)
+            self._thread.start()
+        else:
+            sys.stderr.write(f"[LSMP] {self.message}\n")
+            sys.stderr.flush()
+        return self
+
+    def _animate(self):
+        tick = 0
+        bar_len = 4
+        while not self._stop.is_set():
+            elapsed = time.perf_counter() - self._start
+            pos = tick % max(self.width - bar_len + 1, 1)
+            bar = "░" * pos + "█" * bar_len + "░" * max(self.width - pos - bar_len, 0)
+            frame = self._FRAMES[tick % len(self._FRAMES)]
+            sys.stderr.write(f"\r{frame} [{bar}] {self.message} ({elapsed:.1f}s)")
+            sys.stderr.flush()
+            tick += 1
+            self._stop.wait(0.1)
+
+    def __exit__(self, exc_type, exc_val, exc_tb):
+        self._stop.set()
+        if self._thread is not None:
+            self._thread.join(timeout=0.5)
+        elapsed = time.perf_counter() - self._start
+        if self._is_tty:
+            bar = "█" * self.width
+            if exc_type is None:
+                sys.stderr.write(f"\r\033[K✔ [{bar}] {self.message} ({elapsed:.1f}s)\n")
+            else:
+                sys.stderr.write(f"\r\033[K✘ [{bar}] {self.message} failed ({elapsed:.1f}s)\n")
+            sys.stderr.flush()
+
+
+def _get_logger():
+    from lsmp_ai.common.logger import setup_logger
+    return setup_logger(__name__)
 
 
 def train_cmd(args):
     """Train 2-Stage Cascade AI Model (iForest + OCSVM) on pure benign baseline data"""
     try:
+        with _CliProgress("Loading LSMP training engine"):
+            from lsmp_ai.scripts.train import run_training
         run_training(
             dataset_path=args.dataset,
             model_version=args.model_version,
@@ -38,7 +89,7 @@ def train_cmd(args):
             do_grid_search=args.grid_search,
         )
     except Exception as e:
-        logger.error(f"Model training failed: {e}")
+        _get_logger().error(f"Model training failed: {e}")
         print(f"❌ [ERROR] Model training failed: {e}")
         sys.exit(1)
 
@@ -46,9 +97,11 @@ def train_cmd(args):
 def status_cmd(args):
     """Inspect active program operational status, active model parameters, thresholds & DB connectivity"""
     try:
+        with _CliProgress("Loading LSMP status inspector"):
+            from lsmp_ai.scripts.status import show_program_status
         show_program_status()
     except Exception as e:
-        logger.error(f"Status check failed: {e}")
+        _get_logger().error(f"Status check failed: {e}")
         print(f"❌ [ERROR] Status check failed: {e}")
         sys.exit(1)
 
@@ -56,10 +109,11 @@ def status_cmd(args):
 def healthcheck_cmd(args):
     """Audit active model inference throughput, latency, and host hardware resources"""
     try:
-        from lsmp_ai.scripts.healthcheck_services import main as run_healthcheck
+        with _CliProgress("Loading LSMP healthcheck"):
+            from lsmp_ai.scripts.healthcheck_services import main as run_healthcheck
         run_healthcheck()
     except Exception as e:
-        logger.error(f"Healthcheck failed: {e}")
+        _get_logger().error(f"Healthcheck failed: {e}")
         print(f"❌ [ERROR] Healthcheck failed: {e}")
         sys.exit(1)
 
@@ -68,8 +122,12 @@ def serve_cmd(args):
     """Start, stop or inspect real-time AI serving daemon"""
     action = args.action.lower().strip()
     if action == "start":
+        with _CliProgress("Starting LSMP serving daemon"):
+            from lsmp_ai.scripts.serve import start_serving_daemon
         start_serving_daemon(interval=args.interval, lookback_minutes=args.lookback)
     elif action == "stop":
+        with _CliProgress("Stopping LSMP serving daemon"):
+            from lsmp_ai.scripts.serve import stop_serving_daemon
         stop_serving_daemon()
     elif action in ["status", "check"]:
         pid_file = BASE_DIR / "logs" / "service.pid"
@@ -93,6 +151,8 @@ def serve_cmd(args):
 def evaluate_cmd(args):
     """Execute model ablation study comparison and export reports"""
     try:
+        with _CliProgress("Loading LSMP evaluation benchmark"):
+            from lsmp_ai.scripts.evaluate import run_evaluation
         include_rule = None
         if args.rule:
             include_rule = True
@@ -113,7 +173,7 @@ def evaluate_cmd(args):
     except SystemExit:
         raise
     except Exception as e:
-        logger.error(f"Evaluation benchmark failed: {e}")
+        _get_logger().error(f"Evaluation benchmark failed: {e}")
         print(f"❌ [ERROR] Model evaluation failed: {e}")
         sys.exit(1)
 
@@ -121,13 +181,15 @@ def evaluate_cmd(args):
 def export_db_cmd(args):
     """Export and sync all registered model versions, hyperparameters & metrics to Database"""
     try:
+        with _CliProgress("Loading LSMP database exporter"):
+            from lsmp_ai.scripts.export_db import export_models_to_db
         success = export_models_to_db(db_url=args.db_url)
         if not success:
             sys.exit(1)
     except SystemExit:
         raise
     except Exception as e:
-        logger.error(f"Database export failed: {e}")
+        _get_logger().error(f"Database export failed: {e}")
         print(f"❌ [ERROR] Database export failed: {e}")
         sys.exit(1)
 
@@ -223,14 +285,14 @@ def version_cmd(args):
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="lsmp-ai",
+        prog="lsmp",
         description="LSMP AI Engine CLI — Minimal Security Anomaly Detection Engine for SMEs",
     )
     subparsers = parser.add_subparsers(dest="command", help="Available subcommands")
 
     # train
     p_train = subparsers.add_parser("train", help="Train 2-Stage Cascade AI Model (iForest + OCSVM)")
-    p_train.add_argument("--dataset", "-f", default=None, help="Path to input training dataset CSV")
+    p_train.add_argument("--dataset", "-f", default=None, help="Path to pre-split dataset directory (e.g. data/train_test_split) or standalone CSV")
     p_train.add_argument("--model-version", "-v", default="cascade-v1.0", help="Model version identifier")
     p_train.add_argument("--test-size", "-s", type=float, default=0.3, help="Test dataset split ratio")
     p_train.add_argument("--grid-search", "-g", action="store_true", help="Execute hyperparameter Grid Search")
@@ -253,7 +315,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     # evaluate
     p_eval = subparsers.add_parser("evaluate", help="Execute model ablation study comparison and export reports")
-    p_eval.add_argument("--dataset", "-f", default=None, help="Path to evaluation dataset CSV")
+    p_eval.add_argument("--dataset", "-f", default=None, help="Path to pre-split evaluation directory or standalone CSV")
     p_eval.add_argument("--output", "-o", default=None, help="Path for saving CSV report")
     p_eval.add_argument("--runs", "-r", type=int, default=5, help="Number of benchmark iterations")
     p_eval.add_argument("--db-url", "-d", default=None, help="Database connection URL")

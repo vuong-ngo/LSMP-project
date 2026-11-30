@@ -40,7 +40,7 @@ def export_models_to_db(db_url: str = None, catalog_path: Optional[Union[str, Pa
         cat_p = models_dir / "catalog.json"
 
     if not cat_p.exists():
-        print(f"⚠️ [CATALOG WARNING] No catalog.json found at {cat_p}. Train a model first using `lsmp-ai train`.")
+        print(f"⚠️ [CATALOG WARNING] No catalog.json found at {cat_p}. Train a model first using `lsmp train`.")
         return False
 
     with open(cat_p, "r") as f:

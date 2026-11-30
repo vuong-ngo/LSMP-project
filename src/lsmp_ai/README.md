@@ -26,7 +26,7 @@ The `lsmp_ai` package is organized into modular components:
 
 ```text
 src/lsmp_ai/
-├── cli.py               # Global CLI command entrypoint (`lsmp-ai`)
+├── cli.py               # Global CLI command entrypoint (`lsmp`)
 ├── version.py           # Engine version metadata
 ├── common/              # System utilities, YAML config loaders, logging, exceptions, security, constants
 ├── io/                  # Data access layer: DBClient (PostgreSQL/TimescaleDB), DataLoader, ResultWriter
@@ -115,36 +115,36 @@ The model loads hyperparameters from `configs/model_config.yaml` or `.env`. Trai
 
 ## 💻 CLI Commands Reference
 
-The `lsmp_ai` package provides the `lsmp-ai` command-line suite:
+The `lsmp_ai` package provides the `lsmp` command-line suite:
 
 ### Available Subcommands
 
 ```bash
 # 1. Inspect status, thresholds, and DB connectivity
-lsmp-ai status
+lsmp status
 
 # 2. Train Two-Stage Cascade AI model with optional Grid Search
-lsmp-ai train --test-size 0.3 --model-version cascade-v1.0 --grid-search
+lsmp train --test-size 0.3 --model-version cascade-v1.0 --grid-search
 
 # 3. Manage real-time continuous serving daemon
-lsmp-ai serve start --interval 10 --lookback 60
-lsmp-ai serve status
-lsmp-ai serve stop
+lsmp serve start --interval 10 --lookback 60
+lsmp serve status
+lsmp serve stop
 
 # 4. List registered AI models in models_store catalog
-lsmp-ai models
+lsmp models
 
 # 5. Show live Device Risk Index (DRI) report across monitored hosts
-lsmp-ai threat-summary
+lsmp threat-summary
 
 # 6. Execute model ablation evaluation benchmark & statistical significance test
-lsmp-ai evaluate --runs 5 --full-ablation --output reports/ablation_study.csv
+lsmp evaluate --runs 5 --full-ablation --output reports/ablation_study.csv
 
 # 7. Synchronize model catalog and metrics to PostgreSQL / TimescaleDB
-lsmp-ai export-db
+lsmp export-db
 
 # 8. Display package specifications
-lsmp-ai version
+lsmp version
 ```
 
 ---
@@ -153,7 +153,7 @@ lsmp-ai version
 
 The package supports two modes of operational serving:
 
-### Mode 1: CLI Background Daemon (`lsmp-ai serve`)
+### Mode 1: CLI Background Daemon (`lsmp serve`)
 Runs a lightweight, continuous polling loop in the background:
 - Verifies database connectivity and table schemas before launching.
 - Records PID into `logs/service.pid` (enforced `0o600` permissions).
