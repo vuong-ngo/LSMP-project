@@ -178,10 +178,18 @@ def run_serve_pipeline(
 FALLBACK_PREDS_PATH = Path(__file__).resolve().parent.parent.parent.parent / "data" / "interim" / "predictions_fallback.csv"
 
 
-def apply_decay_to_baseline_risk(db_client: DBClient, end_time: datetime) -> pd.DataFrame:
-    """
-    Applies time decay & baseline normal fallback (Low Risk < 25.0) when no new anomaly logs arrive.
-    Prevents stale high risk scores (e.g. 70.0) from persisting indefinitely after an attack finishes.
+def apply_decay_to_baseline_risk(
+    db_client: DBClient,
+    end_time: datetime,
+    grace_seconds: float = 300.0,
+    half_life_seconds: float = 1800.0,
+) -> pd.DataFrame:
+    """Applies gradual time-elapsed decay to stale risk scores when no new logs arrive.
+
+    - Never fabricates synthetic IP/asset rows when no prior predictions exist.
+    - Preserves active threat scores unchanged during the grace window (default 5 min)
+      so brief polling gaps do not mask an ongoing attack.
+    - Decays gradually with a 30-minute half-life after the grace window.
     """
     df_prev = pd.DataFrame()
     if FALLBACK_PREDS_PATH.exists():
@@ -196,72 +204,90 @@ def apply_decay_to_baseline_risk(db_client: DBClient, end_time: datetime) -> pd.
         except Exception:
             pass
 
+    if df_prev.empty or "score" not in df_prev.columns or "src_ip" not in df_prev.columns:
+        logger.info("🟢 Idle system: No prior risk records to decay.")
+        return pd.DataFrame()
+
+    baseline_normal_score = 15.0
+    alpha = 0.6
+    beta = 0.4
+    if config and hasattr(config, "risk_params") and config.risk_params:
+        alpha = float(config.risk_params.get("alpha", alpha))
+        beta = float(config.risk_params.get("beta", beta))
+    total_w = alpha + beta
+    if total_w > 0:
+        alpha /= total_w
+        beta /= total_w
+
+    end_utc = end_time if end_time.tzinfo is not None else end_time.replace(tzinfo=timezone.utc)
     decay_rows = []
-    baseline_normal_score = 15.0  # Baseline Low Risk (< 25.0)
+    any_changed = False
+    seen_ips = set()
 
-    if not df_prev.empty and "score" in df_prev.columns and "src_ip" in df_prev.columns:
-        seen_ips = set()
-        for idx, row in df_prev.iterrows():
-            ip = str(row.get("src_ip", "192.168.1.100"))
-            if ip in seen_ips:
-                continue
-            seen_ips.add(ip)
+    for _, row in df_prev.iterrows():
+        raw_ip = row.get("src_ip")
+        if pd.isna(raw_ip) or not str(raw_ip).strip():
+            continue
+        ip = str(raw_ip).strip()
+        if ip in seen_ips:
+            continue
+        seen_ips.add(ip)
 
-            prev_score = float(row.get("score", baseline_normal_score))
-            # Exponential decay towards 15.0 baseline
-            decayed_score = max(baseline_normal_score, prev_score * 0.5)
-            risk_class = classify_risk_score(decayed_score)
+        prev_score = float(row.get("score", baseline_normal_score))
+        prev_ts_raw = row.get("timestamp")
+        elapsed_sec = 0.0
+        if prev_ts_raw is not None and not pd.isna(prev_ts_raw):
+            try:
+                prev_ts = pd.to_datetime(prev_ts_raw, utc=True).to_pydatetime()
+                elapsed_sec = max(0.0, (end_utc - prev_ts).total_seconds())
+            except Exception:
+                elapsed_sec = 0.0
 
-            alpha = 0.6
-            beta = 0.4
-            if config and hasattr(config, "risk_params") and config.risk_params:
-                alpha = float(config.risk_params.get("alpha", alpha))
-                beta = float(config.risk_params.get("beta", beta))
+        if prev_score <= baseline_normal_score or elapsed_sec <= grace_seconds:
+            decayed_score = prev_score
+        else:
+            decay_factor = 0.5 ** ((elapsed_sec - grace_seconds) / max(half_life_seconds, 1.0))
+            decayed_score = max(baseline_normal_score, prev_score * decay_factor)
 
-            asset_id = str(row.get("asset_id", "agent-001"))
-            decay_rows.append({
-                "id": str(uuid.uuid4()),
-                "src_ip": ip,
-                "asset_id": asset_id,
-                "anomaly_result_id": None,
-                "ai_component": alpha * decayed_score,
-                "rule_component": beta * (decayed_score / 100.0 * 15.0),
-                "score": round(decayed_score, 1),
-                "risk_class": risk_class,
-                "timestamp": end_time
-            })
-    else:
+        decayed_score = round(decayed_score, 1)
+        if abs(decayed_score - round(prev_score, 1)) >= 0.1:
+            any_changed = True
+
+        risk_class = classify_risk_score(decayed_score)
+        asset_id = str(row.get("asset_id")) if not pd.isna(row.get("asset_id")) else None
         decay_rows.append({
             "id": str(uuid.uuid4()),
-            "src_ip": "192.168.1.100",
-            "asset_id": "agent-001",
+            "src_ip": ip,
+            "asset_id": asset_id,
             "anomaly_result_id": None,
-            "ai_component": 9.0,
-            "rule_component": 6.0,
-            "score": 15.0,
-            "risk_class": "Low",
-            "timestamp": end_time
+            "ai_component": round(alpha * decayed_score, 2),
+            "rule_component": round(beta * decayed_score, 2),
+            "score": decayed_score,
+            "risk_class": risk_class,
+            "timestamp": prev_ts_raw if not any_changed else end_utc,
         })
 
-    df_decay = pd.DataFrame(decay_rows)
+    if not decay_rows:
+        return pd.DataFrame()
 
-    # Save to local fallback file for instant dashboard rendering
+    df_decay = pd.DataFrame(decay_rows)
+    if not any_changed:
+        logger.info("🟢 Idle system: Active risk scores preserved within grace window.")
+        return df_decay
+
     FALLBACK_PREDS_PATH.parent.mkdir(parents=True, exist_ok=True)
     try:
         df_decay.to_csv(FALLBACK_PREDS_PATH, index=False)
     except Exception:
         pass
 
-    # Save to database only if there are active non-baseline transitions to avoid duplicate NULL accumulation
     if db_client.is_connected:
         try:
-            has_active_decay = any(float(r.get("score", 15.0)) > baseline_normal_score for r in decay_rows)
-            if has_active_decay:
-                db_client.write_predictions(pd.DataFrame(), df_decay)
+            db_client.write_predictions(pd.DataFrame(), df_decay)
         except Exception:
             pass
 
-    logger.info(f"🟢 Idle system: Maintained baseline normal risk level (Low Risk < 25.0).")
+    logger.info("🟢 Idle system: Applied gradual time-elapsed risk decay.")
     return df_decay
 
 

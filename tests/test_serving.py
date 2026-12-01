@@ -143,3 +143,45 @@ def test_fastapi_writer_service_endpoints(monkeypatch):
         process_resp = client.post("/process", json=payload, headers={"X-API-Key": "test-secret-key"})
         assert process_resp.status_code == 200
         assert process_resp.json()["status"] == "queued"
+
+
+def test_apply_decay_does_not_fabricate_fake_ip_when_empty(tmp_path, monkeypatch):
+    from datetime import datetime, timezone
+    from lsmp.pipeline import serve_pipeline
+
+    monkeypatch.setattr(serve_pipeline, "FALLBACK_PREDS_PATH", tmp_path / "missing.csv")
+    db_client = MagicMock()
+    db_client.is_connected = False
+
+    res = serve_pipeline.apply_decay_to_baseline_risk(db_client, datetime.now(timezone.utc))
+    assert res.empty
+
+
+def test_apply_decay_preserves_critical_within_grace_and_decays_slowly(tmp_path, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    from lsmp.pipeline import serve_pipeline
+
+    fallback_csv = tmp_path / "predictions_fallback.csv"
+    t0 = datetime(2026, 12, 1, 10, 0, 0, tzinfo=timezone.utc)
+    pd.DataFrame([{
+        "src_ip": "10.0.0.99",
+        "asset_id": "srv-01",
+        "score": 90.0,
+        "risk_class": "Critical",
+        "timestamp": t0.isoformat(),
+    }]).to_csv(fallback_csv, index=False)
+
+    monkeypatch.setattr(serve_pipeline, "FALLBACK_PREDS_PATH", fallback_csv)
+    db_client = MagicMock()
+    db_client.is_connected = False
+
+    # 30s later (within 5-minute grace window): Critical 90.0 must be preserved
+    res_grace = serve_pipeline.apply_decay_to_baseline_risk(db_client, t0 + timedelta(seconds=30))
+    assert len(res_grace) == 1
+    assert res_grace.iloc[0]["score"] == 90.0
+    assert res_grace.iloc[0]["risk_class"] == "Critical"
+
+    # 35 minutes later (30m after 5m grace = 1 half-life): 90.0 -> ~45.0
+    res_decayed = serve_pipeline.apply_decay_to_baseline_risk(db_client, t0 + timedelta(minutes=35))
+    assert len(res_decayed) == 1
+    assert res_decayed.iloc[0]["score"] == 45.0
