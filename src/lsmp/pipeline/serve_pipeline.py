@@ -38,8 +38,8 @@ def get_last_watermark() -> Optional[datetime]:
                 ts_str = data.get("last_processed_timestamp")
                 if ts_str:
                     return datetime.fromisoformat(ts_str)
-        except Exception:
-            pass
+        except Exception as e:
+            logger.warning(f"Could not read serving watermark from {STATE_FILE}: {e}")
     return None
 
 
@@ -195,14 +195,14 @@ def apply_decay_to_baseline_risk(
     if FALLBACK_PREDS_PATH.exists():
         try:
             df_prev = pd.read_csv(FALLBACK_PREDS_PATH)
-        except Exception:
-            pass
+        except Exception as e:
+            logger.warning(f"Could not read fallback predictions from {FALLBACK_PREDS_PATH}: {e}")
 
     if df_prev.empty and db_client.is_connected:
         try:
             df_prev = db_client.fetch_latest_risk_scores(limit=20)
-        except Exception:
-            pass
+        except Exception as e:
+            logger.warning(f"Could not fetch latest risk scores from DB during decay: {e}")
 
     if df_prev.empty or "score" not in df_prev.columns or "src_ip" not in df_prev.columns:
         logger.info("🟢 Idle system: No prior risk records to decay.")
@@ -240,7 +240,8 @@ def apply_decay_to_baseline_risk(
             try:
                 prev_ts = pd.to_datetime(prev_ts_raw, utc=True).to_pydatetime()
                 elapsed_sec = max(0.0, (end_utc - prev_ts).total_seconds())
-            except Exception:
+            except Exception as e:
+                logger.debug(f"Could not parse previous risk timestamp '{prev_ts_raw}': {e}")
                 elapsed_sec = 0.0
 
         if prev_score <= baseline_normal_score or elapsed_sec <= grace_seconds:
@@ -278,14 +279,14 @@ def apply_decay_to_baseline_risk(
     FALLBACK_PREDS_PATH.parent.mkdir(parents=True, exist_ok=True)
     try:
         df_decay.to_csv(FALLBACK_PREDS_PATH, index=False)
-    except Exception:
-        pass
+    except Exception as e:
+        logger.warning(f"Could not write decayed predictions CSV to {FALLBACK_PREDS_PATH}: {e}")
 
     if db_client.is_connected:
         try:
             db_client.write_predictions(pd.DataFrame(), df_decay)
-        except Exception:
-            pass
+        except Exception as e:
+            logger.warning(f"Could not persist decayed risk scores to DB: {e}")
 
     logger.info("🟢 Idle system: Applied gradual time-elapsed risk decay.")
     return df_decay
@@ -388,8 +389,8 @@ def _process_and_save_predictions(
     FALLBACK_PREDS_PATH.parent.mkdir(parents=True, exist_ok=True)
     try:
         df_risk.to_csv(FALLBACK_PREDS_PATH, index=False)
-    except Exception:
-        pass
+    except Exception as e:
+        logger.warning(f"Could not write fallback predictions CSV to {FALLBACK_PREDS_PATH}: {e}")
 
     try:
         db_client.write_predictions(df_anomaly, df_risk)
