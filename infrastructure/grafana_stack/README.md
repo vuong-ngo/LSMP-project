@@ -62,11 +62,12 @@ infrastructure/grafana_stack/
 │   ├── alloy-local-config.yaml      # Grafana Alloy container discovery via /var/run/docker.sock
 │   ├── grafana-datasources.yaml     # Declarative datasource provisioning for Loki and Prometheus
 │   └── nginx.conf                   # Nginx gateway reverse proxy and path-routing rules
-└── dashboard/                       # Pre-provisioned Grafana dashboard definitions (JSON format):
-    ├── status_cpu_ram_container.json # Container CPU, memory, and runtime resource utilization
-    ├── auth_logs_dashboard.json      # Security authentication events and login audit tracking
-    ├── lsmp_soc_overview.json        # High-level Security Operations Center (SOC) telemetry overview
-    └── lsmp_model_evaluation.json    # Machine learning model inference and evaluation metrics
+└── dashboard/                       # Complete LSMP Security Monitoring Grafana Suite (JSON format):
+    ├── soc_overview.json            # Centralized SOC telemetry, Risk Score, Offenders & Raw Log Explorer
+    ├── security_threat_hunting.json # Real-time SSH/Auth, Web/Nginx Threat Hunting & Raw Log Search (Loki)
+    ├── ai_model_evaluation.json     # Cascade AI Model benchmarks, Feature Drift & Uncertain Review Queue
+    ├── agent_monitor.json           # Agent fleet liveness (Wazuh, Fluent-Bit, Alloy) & Error Diagnostics
+    └── server_monitor.json          # Server hardware vitals, Docker fleet error audit & Live Log Search
 ```
 
 ---
