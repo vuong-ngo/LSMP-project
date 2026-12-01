@@ -237,7 +237,8 @@ def calculate_url_frequency(df: pd.DataFrame) -> pd.Series:
     attrs = _extract_http_attributes(df)
     total = attrs.groupby('src_ip').size().reindex(total_ips, fill_value=0).astype(float)
     unique_urls = attrs.groupby('src_ip')['url'].nunique().reindex(total_ips, fill_value=0).astype(float)
-    return np.where(total > 0, unique_urls / total, 0.0)
+    vals = np.where(total > 0, unique_urls / total, 0.0)
+    return pd.Series(vals, index=total_ips, dtype=float)
 
 
 def calculate_user_agent_entropy(df: pd.DataFrame) -> pd.Series:
@@ -270,4 +271,5 @@ def calculate_method_distribution(df: pd.DataFrame) -> pd.Series:
     total = attrs.groupby('src_ip').size().reindex(total_ips, fill_value=0).astype(float)
     is_other = ~attrs['method'].isin(['GET', 'POST'])
     count_other = attrs[is_other].groupby('src_ip').size().reindex(total_ips, fill_value=0).astype(float)
-    return np.where(total > 0, count_other / total, 0.0)
+    vals = np.where(total > 0, count_other / total, 0.0)
+    return pd.Series(vals, index=total_ips, dtype=float)

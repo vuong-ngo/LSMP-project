@@ -82,14 +82,15 @@ class DataLoader:
     def resolve_split_directory(
         dataset_path: Optional[Union[str, Path]] = None,
         base_dir: Optional[Union[str, Path]] = None,
-        preferred_sources: Tuple[str, ...] = ("cicids2017", "loghub"),
+        preferred_sources: Tuple[str, ...] = (),
     ) -> Optional[Path]:
         """Resolves a pre-split dataset directory without depending on data-prep scripts.
 
         If `dataset_path` is a directory, checks it directly (and `train_test_split` subdir).
         If `dataset_path` is a split CSV (e.g. `train_benign.csv`, `train.csv`, `val.csv`, `test.csv`),
         checks its parent directory.
-        If `dataset_path` is None, searches standard project split locations.
+        If `dataset_path` is None, searches preferred source split directories first (if given),
+        then `data/train_test_split`, then default source split locations.
         """
         root = Path(base_dir) if base_dir else Path(__file__).resolve().parent.parent.parent.parent
 
@@ -107,10 +108,15 @@ class DataLoader:
                     return p.parent
             return None
 
-        candidates: list[Path] = [root / "data" / "train_test_split"]
+        candidates: list[Path] = []
         for src in preferred_sources:
             candidates.append(root / "data" / "processed" / "source_splits" / src)
             candidates.append(root / "data" / "processed" / src)
+        candidates.append(root / "data" / "train_test_split")
+        for src in ("cicids2017", "loghub"):
+            if src not in preferred_sources:
+                candidates.append(root / "data" / "processed" / "source_splits" / src)
+                candidates.append(root / "data" / "processed" / src)
 
         for cand in candidates:
             if DataLoader.has_split_files(cand):

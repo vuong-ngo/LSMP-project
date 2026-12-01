@@ -36,7 +36,7 @@ def setup_logger(name: str = "lsmp") -> logging.Logger:
     logger.addHandler(stream_handler)
     
     # Rotating File Handler with size bounds and restricted permissions (S9 defense)
-    base_dir = Path(__file__).resolve().parent.parent.parent
+    base_dir = Path(__file__).resolve().parent.parent.parent.parent
     log_dir = base_dir / "logs"
     log_path = log_dir / "lsmp.log"
 
