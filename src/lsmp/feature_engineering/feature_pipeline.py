@@ -159,8 +159,8 @@ class FeaturePipeline:
                         m_data = json.load(f)
                     base_name = os.path.basename(filepath)
                     expected_hash = m_data.get("artifact_hashes", {}).get(base_name)
-                except Exception:
-                    pass
+                except Exception as e:
+                    logger.warning(f"Could not read artifact hashes from {manifest_file}: {e}")
 
         if expected_hash:
             from lsmp.common.security import verify_file_integrity

@@ -190,8 +190,8 @@ def run_training(
         import psutil
         process = psutil.Process(os.getpid())
         ram_mb = process.memory_info().rss / (1024 * 1024)
-    except Exception:
-        pass
+    except Exception as e:
+        logger.debug(f"Could not measure process RAM usage: {e}")
 
     # 6. Compute Comprehensive Research Metrics
     y_true = test_df["label"].values

@@ -396,8 +396,8 @@ class DBClient:
                 try:
                     df_fallback = pd.read_csv(fallback_path)
                     return df_fallback.tail(limit)
-                except Exception:
-                    pass
+                except Exception as csv_err:
+                    logger.warning(f"Could not read fallback predictions CSV {fallback_path}: {csv_err}")
             return pd.DataFrame()
 
     def write_attack_scenario(

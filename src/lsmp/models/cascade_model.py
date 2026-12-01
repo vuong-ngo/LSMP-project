@@ -512,7 +512,7 @@ class CascadeModel(BaseModel):
 
         meta["artifact_hashes"] = {
             "iforest.joblib": compute_file_sha256(if_path) if os.path.exists(if_path) else None,
-            "ocsvm.joblib": compute_file_sha256(oc_path) if os.path.exists(if_path) else None,
+            "ocsvm.joblib": compute_file_sha256(oc_path) if os.path.exists(oc_path) else None,
         }
 
         meta_file = os.path.join(model_dir, "metadata.json")
@@ -539,14 +539,14 @@ class CascadeModel(BaseModel):
             try:
                 with open(manifest_path, "r") as f:
                     artifact_hashes = json.load(f).get("artifact_hashes")
-            except Exception:
-                pass
+            except Exception as e:
+                logger.warning(f"Could not read artifact hashes from {manifest_path}: {e}")
         if not artifact_hashes and os.path.exists(meta_path):
             try:
                 with open(meta_path, "r") as f:
                     artifact_hashes = json.load(f).get("artifact_hashes")
-            except Exception:
-                pass
+            except Exception as e:
+                logger.warning(f"Could not read artifact hashes from {meta_path}: {e}")
 
         sub_hashes = {}
         if artifact_hashes:

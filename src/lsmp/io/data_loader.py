@@ -352,8 +352,8 @@ class DataLoader:
                             "2. **SOC Active Learning**: Security analysts review `unlabeled_samples.csv` to confirm ground-truth labels, "
                             "which can then be promoted to verified training datasets.\n"
                         )
-                except Exception:
-                    pass
+                except Exception as e:
+                    logger.debug(f"Could not write unlabeled README at {readme_p}: {e}")
 
             # Generate scientific metadata manifest
             if save_metadata:

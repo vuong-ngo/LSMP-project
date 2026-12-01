@@ -44,8 +44,8 @@ def audit_model_health() -> tuple[dict, bool]:
                 latest_version = catalog.get("latest_version")
                 if latest_version and latest_version in catalog:
                     metrics_info = catalog[latest_version].get("metrics", {})
-        except Exception:
-            pass
+        except Exception as e:
+            logger.warning(f"Could not read model catalog at {catalog_path}: {e}")
 
     if not latest_version:
         versions = [d.name for d in models_dir.iterdir() if d.is_dir() and not d.name.startswith(".")]

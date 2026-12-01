@@ -10,6 +10,8 @@ import numpy as np
 import pandas as pd
 from typing import Dict, Any, Union, Optional
 
+from lsmp.common.logger import logger
+
 
 def _get_raw_text_series(df: pd.DataFrame) -> pd.Series:
     """Extracts raw log text series using vectorized column lookup."""
@@ -73,8 +75,8 @@ def calculate_burst_rate(
                         max_val = float(sub.max())
                         burst_map[ip] = float(max_val / max(mean_val, 1.0))
                     return pd.Series(burst_map).reindex(total_ips, fill_value=1.0).astype(float)
-            except Exception:
-                pass
+            except Exception as e:
+                logger.debug(f"Could not compute intra-window burst rate: {e}")
         return pd.Series(1.0, index=total_ips, dtype=float)
 
     hist_counts = df_historical.groupby('src_ip').size().reindex(total_ips, fill_value=0).astype(float)

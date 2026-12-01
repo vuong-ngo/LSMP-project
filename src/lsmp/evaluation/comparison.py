@@ -228,8 +228,8 @@ class ModelComparator:
                     casc_timing = model.benchmark_timing(X_test)
                     sme_metrics_json["gate_rate_actual"] = float(casc_timing.get("gate_rate_actual", 0.20))
                     sme_metrics_json["compute_saving_vs_ocsvm_only"] = float(casc_timing.get("compute_saving_vs_ocsvm_only", 0.0))
-                except Exception:
-                    pass
+                except Exception as e:
+                    logger.warning(f"Could not benchmark cascade timing: {e}")
 
         # 2. Evaluate Rule-based baseline if explicitly requested
         if include_rule_only:
