@@ -1,8 +1,8 @@
 # 🛡️ LSMP AI Anomaly Detection & Risk Scoring Engine (`src/lsmp`)
 
 [![Python Version](https://img.shields.io/badge/python-3.12%2B-blue.svg)](https://www.python.org/)
-[![License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
-[![Pytest Status](https://img.shields.io/badge/pytest-61%20passed-brightgreen.svg)]()
+[![License](https://img.shields.io/badge/license-Apache--2.0-green.svg)](../../LICENSE)
+[![Pytest Status](https://img.shields.io/badge/pytest-48%20passed-brightgreen.svg)]()
 
 `lsmp` is the core Artificial Intelligence, Real-Time Risk Scoring, and Security Operations package of the **Log Security Monitoring Platform (LSMP)**. It provides a modular, high-throughput engine that ingests security log events (e.g., Wazuh alerts or system logs), extracts 14 security-focused feature vectors, performs two-stage cascade anomaly detection (Isolation Forest $\rightarrow$ One-Class SVM), calculates real-time composite risk scores, and persists threat predictions to PostgreSQL / TimescaleDB.
 
@@ -42,13 +42,13 @@ src/lsmp/
 ### Key Technical Features
 
 1. **Two-Stage Cascade AI Model (`CascadeModel`)**:
-   - **Stage 1 (Isolation Forest)**: Rapidly filters obvious normal and obvious anomalous events using learned percentile routing thresholds.
-   - **Stage 2 (One-Class SVM)**: Evaluates samples in the *Uncertainty Zone* passed from Stage 1, significantly lowering false positive rates while maintaining high execution speed.
+   - **Stage 1 (Isolation Forest)**: Scores all incoming feature windows (`s_if`). Windows below `gate_threshold` (default bottom 80%) keep their normalized Stage 1 score (`norm_if`) directly.
+   - **Stage 2 (One-Class SVM)**: Evaluates only the top `gate_rate` (default `20%`) most suspicious windows (`s_if >= gate_threshold`) and fuses Stage 1 and Stage 2 scores (`w_stage1 * norm_if + (1 - w_stage1) * norm_oc`, default `w_stage1 = 0.4`).
 
 2. **Composite Risk Scoring Formula**:
-   - Combines unsupervised machine learning anomaly probability with rule-based severity from SIEM alerts:
-     $$\text{Risk Score} = 100 \times \left( \alpha \times \text{Anomaly Score} + \beta \times \frac{\min(\max(\text{Severity}, 0), 15)}{15} \right)$$
-   - Where default weights are $\alpha = 0.6$ (60% AI weight) and $\beta = 0.4$ (40% Rule weight). Categorized into **Low** ($<30$), **Medium** ($30-60$), **High** ($60-85$), and **Critical** ($85-100$).
+   - Combines unsupervised machine learning anomaly probability with piecewise-calibrated rule severity from SIEM alerts:
+     $$\text{Risk Score} = 100 \times \left( \alpha \times \text{Anomaly Score} + \beta \times \text{Calibrate}(\text{Severity}) \right)$$
+   - Where default weights are $\alpha = 0.6$ (60% AI weight) and $\beta = 0.4$ (40% Rule weight), and `calibrate_wazuh_severity()` maps levels `0-3 -> 0.0`, `4-6 -> 0.0-0.30`, `7-9 -> 0.30-0.65`, `10-15 -> 0.65-1.0`. Categorized into **Low** ($<25$), **Medium** ($25-50$), **High** ($50-80$), and **Critical** ($\ge 80$).
 
 3. **Relational Data Integrity & Foreign Key Linking**:
    - Preserves UUID identifiers across storage tables: `log_event` $\rightarrow$ `feature_vectors(id)` $\rightarrow$ `anomaly_result(feature_vector_id)` $\rightarrow$ `risk_score(anomaly_result_id)`.
@@ -93,20 +93,28 @@ The feature extraction module (`extract_features_from_logs` / `FeaturePipeline`)
                            ▼
               ┌──────────────────────────┐
               │ Stage 1: Isolation Forest│
+              │   (Score all windows)    │
               └────────────┬─────────────┘
                            │
-         ┌─────────────────┼─────────────────┐
-         │ (Score < Safe)  │ (Uncertain Zone)│ (Score > Danger)
-         ▼                 ▼                 ▼
-   ┌───────────┐   ┌───────────────┐   ┌───────────┐
-   │  NORMAL   │   │ Stage 2: OCSVM│   │  ANOMALY  │
-   └───────────┘   ┌───────┬───────┘   └───────────┘
-                           │
-                  ┌────────┴────────┐
-                  ▼                 ▼
-            ┌───────────┐     ┌───────────┐
-            │  NORMAL   │     │  ANOMALY  │
-            └───────────┘     └───────────┘
+         ┌─────────────────┴─────────────────┐
+         │ s_if < gate_threshold (~80%)      │ s_if >= gate_threshold (top gate_rate=20%)
+         ▼                                   ▼
+   ┌───────────┐                    ┌─────────────────┐
+   │  norm_if  │                    │ Stage 2: OCSVM  │
+   └─────┬─────┘                    └────────┬────────┘
+         │                                   │
+         │                                   ▼
+         │                   ┌───────────────────────────────┐
+         │                   │ Weighted Score Fusion:        │
+         │                   │ w_stage1*norm_if +            │
+         │                   │ (1 - w_stage1)*norm_oc        │
+         │                   └───────────────┬───────────────┘
+         └─────────────────┬─────────────────┘
+                           ▼
+             ┌───────────────────────────┐
+             │ Threshold Decision (τ)    │
+             │ NORMAL / ANOMALY          │
+             └───────────────────────────┘
 ```
 
 The model loads hyperparameters from `configs/model_config.yaml` or `.env`. Trained artifacts are serialized with joblib metadata into `models_store/` and tracked in `models_store/catalog.json`.
@@ -195,5 +203,5 @@ Run unit tests:
 pytest -v
 ```
 
-**Status**: **61 PASSED**, 0 failed, 0 errors.
+**Status**: **48 PASSED, 1 SKIPPED**, 0 failed, 0 errors.
 

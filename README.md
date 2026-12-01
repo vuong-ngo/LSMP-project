@@ -4,8 +4,8 @@
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.140-009688.svg)](https://fastapi.tiangolo.com/)
 [![Database](https://img.shields.io/badge/TimescaleDB-PostgreSQL%2015-336791.svg)](https://www.timescale.com/)
 [![SIEM](https://img.shields.io/badge/SIEM-Wazuh%204.x-0052CC.svg)](https://wazuh.com/)
-[![Pytest Status](https://img.shields.io/badge/pytest-73%20passed-brightgreen.svg)]()
-[![License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
+[![Pytest Status](https://img.shields.io/badge/pytest-48%20passed-brightgreen.svg)]()
+[![License](https://img.shields.io/badge/license-Apache--2.0-green.svg)](LICENSE)
 
 > **LSMP (Log Security Monitoring Platform)** is an enterprise-grade AI-powered Cyber Security Monitoring and Intrusion Detection Platform. It bridges traditional static SIEM rule enforcement (**Wazuh**) with a high-performance **Two-Stage Cascade Machine Learning Engine (Isolation Forest $\rightarrow$ One-Class SVM)** to deliver real-time anomaly detection, dynamic threat classification, and composite risk scoring across monitored infrastructure.
 
@@ -33,8 +33,8 @@
 - **Real-Time Dual Log Ingestion**: High-throughput log collection from host agents (Wazuh & Fluent-Bit) streaming directly into Redis Stream queues and TimescaleDB hypertables.
 - **14-Dimensional Security Feature Extraction**: Dynamic aggregation of host authentication (SSH/Auth), Web HTTP traffic, and behavioral pattern metrics across sliding time windows per source IP.
 - **Two-Stage Cascade Anomaly Detection (iForest $\rightarrow$ OCSVM)**:
-  - **Stage 1 (Isolation Forest)**: Rapidly classifies obvious normal traffic and severe anomaly spikes.
-  - **Stage 2 (One-Class SVM)**: Focuses on the *Uncertainty Zone* (borderline boundary samples) to eliminate false positives and catch zero-day intrusions.
+  - **Stage 1 (Isolation Forest)**: Rapidly scores all incoming feature windows. Non-gated windows (below `gate_threshold`, default bottom 80%) keep their normalized Stage 1 score directly.
+  - **Stage 2 (One-Class SVM)**: Evaluates only the top `gate_rate` (default `20%`) most suspicious windows (`s_if >= gate_threshold`) and fuses Stage 1 and Stage 2 scores via weighted combination (`w_stage1 = 0.4`) to reduce false positives.
 - **Composite Risk Scoring Engine**: Calculates real-time threat scores ($0-100$) combining AI anomaly confidence ($60\%$) with Wazuh SIEM rule severity ($40\%$), categorized into 4 risk tiers (**Low**, **Medium**, **High**, **Critical**).
 - **Production CLI (`lsmp`)**: Global CLI interface for model training, serving daemon controls, catalog inspection, healthcheck, and research benchmarks.
 - **Auto-Retraining & Model Versioning**: Automated background daemons for periodic model updates and persistent catalog registry in `models_store/`.
@@ -45,7 +45,7 @@
 
 ## 🧠 AI Engine & Two-Stage Cascade Model
 
-The LSMP AI core ([`src/lsmp`](file:///home/ngoducvuong/Documents/Projects/up/LSMP-Project/src/lsmp)) extracts 14 dynamic security features grouped into 3 analytical domains (Auth, HTTP, and Context):
+The LSMP AI core ([`src/lsmp`](src/lsmp)) extracts 14 dynamic security features grouped into 3 analytical domains (Auth, HTTP, and Context):
 
 | Analytical Domain | Feature Name | Description |
 | :--- | :--- | :--- |
@@ -63,34 +63,48 @@ The LSMP AI core ([`src/lsmp`](file:///home/ngoducvuong/Documents/Projects/up/LS
                            ▼
               ┌──────────────────────────┐
               │ Stage 1: Isolation Forest│
+              │   (Score all windows)    │
               └────────────┬─────────────┘
                            │
-         ┌─────────────────┼─────────────────┐
-         │ (Score < Safe)  │ (Uncertain Zone)│ (Score > Danger)
-         ▼                 ▼                 ▼
-   ┌───────────┐   ┌───────────────┐   ┌───────────┐
-   │  NORMAL   │   │ Stage 2: OCSVM│   │  ANOMALY  │
-   └───────────┘   ┌───────┬───────┘   └───────────┘
-                           │
-                  ┌────────┴────────┐
-                  ▼                 ▼
-            ┌───────────┐     ┌───────────┐
-            │  NORMAL   │     │  ANOMALY  │
-            └───────────┘     └───────────┘
+         ┌─────────────────┴─────────────────┐
+         │ s_if < gate_threshold (~80%)      │ s_if >= gate_threshold (top gate_rate=20%)
+         ▼                                   ▼
+   ┌───────────┐                    ┌─────────────────┐
+   │  norm_if  │                    │ Stage 2: OCSVM  │
+   └─────┬─────┘                    └────────┬────────┘
+         │                                   │
+         │                                   ▼
+         │                   ┌───────────────────────────────┐
+         │                   │ Weighted Score Fusion:        │
+         │                   │ w_stage1*norm_if +            │
+         │                   │ (1 - w_stage1)*norm_oc        │
+         │                   └───────────────┬───────────────┘
+         └─────────────────┬─────────────────┘
+                           ▼
+             ┌───────────────────────────┐
+             │ Threshold Decision (τ)    │
+             │ NORMAL / ANOMALY          │
+             └───────────────────────────┘
 ```
 
-1. **Stage 1 (Isolation Forest)**: Quickly screens input features. Clear normal traffic (below safe threshold) and severe anomaly spikes (above danger threshold) are resolved instantly.
-2. **Stage 2 (One-Class SVM)**: Takes borderline samples falling into the *Uncertainty Zone* between thresholds and evaluates them against fine-grained boundary hyperplanes to eliminate false alarms.
+1. **Stage 1 (Isolation Forest)**: Scores every incoming window (`s_if`). Windows below `gate_threshold` (default bottom 80%) skip Stage 2 and use their normalized Stage 1 score (`norm_if`) directly.
+2. **Stage 2 (One-Class SVM) & Score Fusion**: Routes the top `gate_rate` (default `20%`) most suspicious windows (`s_if >= gate_threshold`) to OCSVM, then blends normalized Stage 1 and Stage 2 scores using `w_stage1` (default `0.4`) before comparing against the calibrated decision threshold.
 
 ---
 
 ## 🧮 Composite Risk Scoring Model
 
-The overall threat risk score ($\text{RiskScore} \in [0, 100]$) combines machine learning anomaly probabilities with static Wazuh SIEM rule severity levels ($0-15$):
+The overall threat risk score ($\text{RiskScore} \in [0, 100]$) combines machine learning anomaly probabilities with piecewise-calibrated Wazuh SIEM rule severity levels ($0-15$):
 
 $$
-\text{RiskScore} = 100 \times \left( 0.6 \times \text{AIScore} + 0.4 \times \frac{\min(\max(\text{WazuhSeverity}, 0), 15)}{15} \right)
+\text{RiskScore} = 100 \times \left( 0.6 \times \text{AIScore} + 0.4 \times \text{Calibrate}(\text{WazuhSeverity}) \right)
 $$
+
+where `calibrate_wazuh_severity()` maps raw Wazuh levels to $[0, 1]$ by severity tier (preventing informational alerts from inflating risk):
+- **0–3** (Informational / Normal): `0.0`
+- **4–6** (Low / Minor warning): `0.0 – 0.30`
+- **7–9** (Medium / Active attack pattern): `0.30 – 0.65`
+- **10–15** (High / Critical threat): `0.65 – 1.0`
 
 ### Threat Level Classification Matrix
 
@@ -120,8 +134,6 @@ $$
 ```text
 LSMP-Project/
 ├── .env.example             # Template configuration file for environment variables
-├── Dockerfile               # Production Docker container definition for LSMP AI Engine
-├── docker-compose.yml       # Docker Compose service stack definition
 ├── install.sh               # Standalone 1-click automated installer script
 ├── pyproject.toml           # Package build configuration & dependencies
 ├── requirements.txt         # Pip dependency requirements
@@ -134,7 +146,7 @@ LSMP-Project/
 ├── scripts/                 # Multi-source dataset preparation (prepare_data.py)
 ├── src/
 │   └── lsmp/             # Core LSMP AI Detection Engine Package
-│       ├── cli.py           # Global Typer CLI entrypoint (`lsmp`)
+│       ├── cli.py           # Global Argparse CLI entrypoint (`lsmp`)
 │       ├── common/          # Utilities, config loaders, loggers, and constants
 │       ├── evaluation/      # Model benchmarks, metrics, and ablation logic
 │       ├── feature_engineering/ # 14-dimensional security feature extraction
@@ -178,12 +190,19 @@ pip install -e ".[all]"
 cp .env.example .env
 ```
 
-### Method 3: Containerized Docker Deployment
+### Method 3: Infrastructure Stacks (Docker Compose)
 
-To launch the containerized LSMP engine alongside database and Redis infrastructure:
+Docker Compose definitions are organized per service stack under `infrastructure/` (the `lsmp` AI engine itself runs natively via `.venv` / `install.sh`):
 
 ```bash
-docker compose up -d --build
+# Start PostgreSQL / TimescaleDB stack
+docker compose -f infrastructure/database_stack/docker-compose.yml up -d
+
+# Start Wazuh SIEM stack
+docker compose -f infrastructure/wazuh_stack/docker-compose.yml up -d
+
+# Start Grafana monitoring stack
+docker compose -f infrastructure/grafana_stack/docker-compose.yaml up -d
 ```
 
 ---
@@ -355,11 +374,11 @@ Run the test suite:
 pytest -v
 ```
 
-**Status**: **61 PASSED**, 0 failed, 0 errors.
+**Status**: **48 PASSED, 1 SKIPPED**, 0 failed, 0 errors.
 
 ---
 
 ## 📄 License
 
-This project is licensed under the **MIT License** - see the [LICENSE](LICENSE) file for details.
+This project is licensed under the **Apache License 2.0** - see the [LICENSE](LICENSE) file for details.
 

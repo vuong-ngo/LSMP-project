@@ -279,7 +279,7 @@ def version_cmd(args):
     print(f"• Feature Version:    {feat_ver}")
     print("• Feature Vector:     14 LSMP Network Security Features")
     print("• Authors:            Ngo Duc Vuong & Phan Ngoc My")
-    print("• License:            MIT License")
+    print("• License:            Apache-2.0 License")
     print("=" * 65)
 
 
