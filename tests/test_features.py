@@ -33,11 +33,11 @@ def test_auth_feature_calculations(sample_raw_logs):
     # Test failed logins count
     fails = calculate_login_fail_count(sample_raw_logs)
     assert fails.get("10.0.0.5") == 1
-    assert "192.168.1.100" not in fails
+    assert fails.get("192.168.1.100") == 0.0
 
-    # Test unique failed target IP/host count
+    # Test unique distinct usernames per IP (admin + root = 2.0)
     unique_failed_hosts = calculate_unique_failed_ip_count(sample_raw_logs)
-    assert unique_failed_hosts.get("10.0.0.5") == 1.0
+    assert unique_failed_hosts.get("10.0.0.5") == 2.0
 
     # Test ratio with Laplace smoothing (1 fail, 1 success -> 1 / (1 + 1) = 0.5)
     ratios = calculate_fail_success_ratio(sample_raw_logs)
@@ -151,7 +151,7 @@ def test_feature_pipeline_column_reordering_and_missing(sample_features):
     scrambled_df = sample_features.copy()
     cols = list(scrambled_df.columns)
     scrambled_df = scrambled_df[cols[::-1]]  # reverse order
-    scrambled_df = scrambled_df.drop(columns=["login_fail_count"])
+    scrambled_df = scrambled_df.drop(columns=["auth_fail_count"])
 
     # FeaturePipeline should auto-fill missing login_fail_count column with 0.0 and enforce 14-column order
     X_scaled = pipeline.transform(scrambled_df)

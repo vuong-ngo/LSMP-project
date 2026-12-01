@@ -16,6 +16,8 @@ def test_export_models_to_db_without_db_url(monkeypatch):
     """Test that export utility cleanly returns False when DATABASE_URL is not set."""
     monkeypatch.delenv("DATABASE_URL", raising=False)
     monkeypatch.delenv("POSTGRES_URL", raising=False)
+    monkeypatch.delenv("POSTGRES_USER", raising=False)
+    monkeypatch.delenv("POSTGRES_PASSWORD", raising=False)
     success = export_models_to_db(db_url=None)
     assert success is False
 

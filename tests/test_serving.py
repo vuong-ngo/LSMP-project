@@ -7,6 +7,7 @@ from unittest.mock import MagicMock, patch
 from lsmp.serving.inference_service import InferenceService
 from lsmp.serving.scheduler import InferenceScheduler
 from lsmp.common.constants import FEATURE_COLUMNS
+from lsmp.feature_engineering.feature_pipeline import FeaturePipeline
 from lsmp.models.cascade_model import CascadeModel
 
 
@@ -24,11 +25,16 @@ def mock_result_writer():
 
 
 @pytest.fixture
-def mock_model_registry():
+def mock_model_registry(tmp_path):
     registry = MagicMock()
     cascade = CascadeModel()
     X = np.random.randn(10, len(FEATURE_COLUMNS))
-    cascade.fit(X)
+    fp = FeaturePipeline()
+    X_scaled = fp.fit_transform(pd.DataFrame(X, columns=FEATURE_COLUMNS))
+    cascade.fit(X_scaled)
+    ver = getattr(cascade, "model_version", "cascade-v1.0")
+    fp.save(str(tmp_path / ver / "feature_pipeline.joblib"))
+    registry.registry_dir = str(tmp_path)
     registry.load_latest.return_value = cascade
     registry.load_version.return_value = cascade
     return registry
@@ -112,27 +118,28 @@ def test_inference_scheduler_start_stop():
     mock_service.run_inference.assert_called_with(limit=10)
 
 
-def test_fastapi_writer_service_endpoints():
+def test_fastapi_writer_service_endpoints(monkeypatch):
     try:
         from fastapi.testclient import TestClient
         from lsmp.serving.lsmp_writer_service import app
     except ImportError:
         pytest.skip("fastapi or httpx is not installed in the environment.")
-    
+
+    monkeypatch.setenv("LSMP_API_KEY", "test-secret-key")
     client = TestClient(app)
-    
+
     # 1. Health check
     response = client.get("/health")
     assert response.status_code == 200
     json_data = response.json()
     assert json_data["status"] == "healthy"
-    
+
     # 2. Process manual trigger endpoint
     payload = {
         "start_time": "2026-07-23T10:00:00",
         "end_time": "2026-07-23T10:05:00"
     }
     with patch("lsmp.serving.lsmp_writer_service.run_serve_pipeline"):
-        process_resp = client.post("/process", json=payload)
+        process_resp = client.post("/process", json=payload, headers={"X-API-Key": "test-secret-key"})
         assert process_resp.status_code == 200
         assert process_resp.json()["status"] == "queued"
